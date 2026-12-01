@@ -419,7 +419,7 @@ export const LiveMarkdownEditor: React.FC<LiveMarkdownEditorProps> = ({
     (md: string) => {
       const editor = editorRef.current;
       if (!editor) return;
-      editor.innerHTML = '';
+      editor.replaceChildren();
       const lines = (md || '').split('\n');
       lines.forEach((s) => editor.appendChild(makeLine(s, true)));
       if (!editor.children.length) editor.appendChild(makeLine('', false));

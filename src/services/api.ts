@@ -197,11 +197,9 @@ export const api = {
     if (cached && Date.now() - cached.timestamp < SYNCTEX_CACHE_TTL_MS) {
       return cached.data;
     }
-    const ctrl = new AbortController();
-    const timer = setTimeout(() => ctrl.abort(), DEFAULT_TIMEOUT_MS);
     try {
       const res = await fetch(`${API_BASE}/documents/${enc(docId)}/synctex`, {
-        signal: ctrl.signal,
+        signal: AbortSignal.timeout(DEFAULT_TIMEOUT_MS),
       });
       if (!res.ok) {
         if (res.status !== 404) console.error('Failed to fetch SyncTeX map', res.status);
@@ -215,8 +213,6 @@ export const api = {
     } catch (err) {
       console.error('Error fetching SyncTeX:', err);
       return null;
-    } finally {
-      clearTimeout(timer);
     }
   },
 

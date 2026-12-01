@@ -41,7 +41,7 @@ function compareBlocksBySpecificity(a: SyncTexBlock, b: SyncTexBlock): number {
 
 function chooseBestBlock(candidates: SyncTexBlock[]): SyncTexBlock | null {
   if (candidates.length === 0) return null;
-  return [...candidates].sort(compareBlocksBySpecificity)[0];
+  return candidates.toSorted(compareBlocksBySpecificity)[0];
 }
 
 /**

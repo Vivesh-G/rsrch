@@ -83,9 +83,14 @@ const TopBarInner: React.FC<TopBarProps> = ({
     return () => document.removeEventListener('keydown', handleKeyDown);
   }, []);
 
-  // Invariant: body class always matches state (covers pre-paint script races).
+  // Invariant: body class and <meta name="color-scheme"> always match state.
   useEffect(() => {
     document.body.classList.toggle('dark', isDark);
+    const meta = document.querySelector<HTMLMetaElement>('meta[name="color-scheme"]');
+    if (meta) {
+      const stored = readRawStored(STORAGE_KEYS.theme);
+      meta.content = stored === 'light' || stored === 'dark' ? stored : 'light dark';
+    }
   }, [isDark]);
 
   useEffect(() => {
@@ -98,8 +103,23 @@ const TopBarInner: React.FC<TopBarProps> = ({
 
   const toggleTheme = () => {
     const nextDark = !isDark;
+    const target = nextDark ? 'dark' : 'light';
+    const systemDark = window.matchMedia('(prefers-color-scheme: dark)').matches;
+    const matchesSystem = nextDark === systemDark;
+    if (matchesSystem) {
+      try {
+        localStorage.removeItem(STORAGE_KEYS.theme);
+      } catch {
+        // Ignore storage errors (e.g. blocked site data)
+      }
+    } else {
+      writeRawStored(STORAGE_KEYS.theme, target);
+    }
+    const meta = document.querySelector<HTMLMetaElement>('meta[name="color-scheme"]');
+    if (meta) {
+      meta.content = matchesSystem ? 'light dark' : target;
+    }
     setIsDark(nextDark);
-    writeRawStored(STORAGE_KEYS.theme, nextDark ? 'dark' : 'light');
   };
 
   const toggleFocus = () => {

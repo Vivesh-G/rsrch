@@ -44,6 +44,7 @@ export const InlineRenameInput: React.FC<InlineRenameInputProps> = ({
       onKeyDown={(e) => {
         if (e.key === 'Enter') {
           e.preventDefault();
+          if (e.nativeEvent.isComposing || e.keyCode === 229) return;
           commit();
         } else if (e.key === 'Escape') {
           e.preventDefault();
