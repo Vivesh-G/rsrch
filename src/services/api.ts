@@ -7,17 +7,21 @@ import type {
   AppSettings,
   CompileResult,
   WorkspaceAsset,
+  HealthResponse,
+  SearchResultItem,
 } from '../types';
 import { parseSyncTex, type SyncTexData } from '../utils/synctex';
 
 // Production builds may serve the frontend from a different origin than the
 // API — VITE_API_URL lets the deploy point at it (dev falls back to the
 // Vite proxy via the relative path).
-const API_BASE = `${import.meta.env.VITE_API_URL ?? ''}/api`;
+const RAW_API_URL = (import.meta.env.VITE_API_URL ?? '').replace(/\/+$/, '');
+const API_BASE = `${RAW_API_URL}/api`;
 
 const DEFAULT_TIMEOUT_MS = 30_000;
 const LONG_TIMEOUT_MS = 120_000; // uploads + chat generation
 const SYNCTEX_CACHE_TTL_MS = 2_000;
+const MAX_SYNCTEX_CACHE_ENTRIES = 20;
 
 const synctexCache = new Map<string, { timestamp: number; data: SyncTexData }>();
 
@@ -30,20 +34,62 @@ export class ApiError extends Error {
   }
 }
 
+function formatErrorDetail(detail: unknown): string {
+  if (typeof detail === 'string') return detail;
+  if (Array.isArray(detail)) {
+    return detail
+      .map((item) => {
+        if (typeof item === 'string') return item;
+        if (item && typeof item === 'object') {
+          const rec = item as { loc?: unknown[]; msg?: unknown };
+          const loc = Array.isArray(rec.loc)
+            ? rec.loc.filter((part) => part !== 'body').join('.')
+            : '';
+          const msg = typeof rec.msg === 'string' ? rec.msg : JSON.stringify(item);
+          return loc ? `${loc}: ${msg}` : msg;
+        }
+        return String(item);
+      })
+      .filter(Boolean)
+      .join('; ');
+  }
+  return '';
+}
+
 async function req<T>(
   path: string,
   init?: RequestInit,
   timeoutMs: number = DEFAULT_TIMEOUT_MS,
 ): Promise<T> {
-  const ctrl = new AbortController();
-  const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+  const timeoutCtrl = new AbortController();
+  let timedOut = false;
+  const timer = setTimeout(() => {
+    timedOut = true;
+    timeoutCtrl.abort();
+  }, timeoutMs);
+
+  const externalSignal = init?.signal;
+  let signal: AbortSignal = timeoutCtrl.signal;
+  let onExternalAbort: (() => void) | undefined;
+
+  if (externalSignal) {
+    if (typeof AbortSignal !== 'undefined' && 'any' in AbortSignal && typeof AbortSignal.any === 'function') {
+      signal = AbortSignal.any([timeoutCtrl.signal, externalSignal]);
+    } else if (externalSignal.aborted) {
+      timeoutCtrl.abort(externalSignal.reason);
+    } else {
+      onExternalAbort = () => timeoutCtrl.abort(externalSignal.reason);
+      externalSignal.addEventListener('abort', onExternalAbort, { once: true });
+    }
+  }
+
   try {
-    const res = await fetch(`${API_BASE}${path}`, { ...init, signal: ctrl.signal });
+    const res = await fetch(`${API_BASE}${path}`, { ...init, signal });
     if (!res.ok) {
       let detail = '';
       try {
         const body = await res.json();
-        detail = typeof body?.detail === 'string' ? body.detail : '';
+        detail = formatErrorDetail(body?.detail);
       } catch {
         /* non-JSON error body */
       }
@@ -52,12 +98,15 @@ async function req<T>(
     if (res.status === 204) return undefined as T;
     return (await res.json()) as T;
   } catch (err) {
-    if (err instanceof DOMException && err.name === 'AbortError') {
+    if (timedOut) {
       throw new Error('Request timed out');
     }
     throw err;
   } finally {
     clearTimeout(timer);
+    if (externalSignal && onExternalAbort) {
+      externalSignal.removeEventListener('abort', onExternalAbort);
+    }
   }
 }
 
@@ -72,6 +121,14 @@ const json = (body: unknown): RequestInit => ({
 const enc = (s: string) => encodeURIComponent(s);
 
 export const api = {
+  async getHealth(): Promise<HealthResponse> {
+    return req<HealthResponse>('/health');
+  },
+
+  async searchAll(query: string): Promise<SearchResultItem[]> {
+    return req<SearchResultItem[]>(`/search?q=${enc(query)}`);
+  },
+
   async getWorkspaces(): Promise<Workspace[]> {
     return req<Workspace[]>('/workspaces');
   },
@@ -120,6 +177,16 @@ export const api = {
       LONG_TIMEOUT_MS,
     );
     return data.uploaded || [];
+  },
+
+  async deleteWorkspaceAsset(workspaceId: string, path: string): Promise<void> {
+    await req<void>(`/workspaces/${enc(workspaceId)}/assets?path=${enc(path)}`, {
+      method: 'DELETE',
+    });
+  },
+
+  async getDocument(docId: string): Promise<DocumentItem> {
+    return req<DocumentItem>(`/documents/${enc(docId)}`);
   },
 
   async uploadDocument(
@@ -195,6 +262,9 @@ export const api = {
   async getSynctex(docId: string): Promise<SyncTexData | null> {
     const cached = synctexCache.get(docId);
     if (cached && Date.now() - cached.timestamp < SYNCTEX_CACHE_TTL_MS) {
+      // Refresh LRU order
+      synctexCache.delete(docId);
+      synctexCache.set(docId, cached);
       return cached.data;
     }
     try {
@@ -208,7 +278,13 @@ export const api = {
       const text = await res.text();
       if (!text) return null;
       const data = parseSyncTex(text);
+      if (synctexCache.has(docId)) synctexCache.delete(docId);
       synctexCache.set(docId, { timestamp: Date.now(), data });
+      while (synctexCache.size > MAX_SYNCTEX_CACHE_ENTRIES) {
+        const oldestKey = synctexCache.keys().next().value;
+        if (oldestKey === undefined) break;
+        synctexCache.delete(oldestKey);
+      }
       return data;
     } catch (err) {
       console.error('Error fetching SyncTeX:', err);

@@ -100,3 +100,56 @@ async def test_backfill_chunks_with_missing_pdf_does_not_raise(tmp_path, monkeyp
     )
     assert await database.get_unindexed_pdf_docs()
     await server._backfill_chunks()
+
+
+def test_detect_section_title_rejects_prose_and_short_acronyms():
+    assert chunker._detect_section_title("1. Introduction\nSome text.") == "1. Introduction"
+    assert chunker._detect_section_title("ABSTRACT\nSome text.") == "ABSTRACT"
+    assert chunker._detect_section_title("Related Work\nSome text.") == "Related Work"
+    assert chunker._detect_section_title("NLP\nSome text.") is None
+    assert chunker._detect_section_title("The model achieved strong performance on the benchmark\nnext line") is None
+
+
+def test_split_at_paragraphs_strictly_respects_ceiling():
+    unbreakable = "a" * 3500
+    chunks = chunker._split_at_paragraphs(unbreakable, max_chunk_size=1000, overlap=200)
+    assert len(chunks) >= 4
+    assert all(len(c) <= 1000 for c in chunks)
+
+
+async def test_health_and_asset_delete_endpoints(tmp_path, monkeypatch):
+    import dataclasses
+    monkeypatch.setattr(database, "DB_PATH", str(tmp_path / "srv.db"))
+    monkeypatch.setattr(
+        server,
+        "settings",
+        dataclasses.replace(server.settings, data_dir=tmp_path),
+    )
+    await database.init_db()
+    ws = f"ws_{uuid.uuid4().hex[:8]}"
+    await database.create_workspace(ws, "W")
+
+    asset = server.settings.workspace_assets_dir(ws) / "figures" / "fig1.png"
+    asset.parent.mkdir(parents=True, exist_ok=True)
+    asset.write_bytes(b"PNG")
+
+    transport = ASGITransport(app=server.app)
+    async with AsyncClient(transport=transport, base_url="http://test") as ac:
+        h = await ac.get("/api/health")
+        assert h.status_code == 200
+        hdata = h.json()
+        assert hdata["status"] == "ok"
+        assert hdata["version"] == "1.0.0"
+        assert "tectonic_available" in hdata
+        assert hdata["db_ok"] is True
+        assert "default_model" in hdata
+
+        bad = await ac.delete(f"/api/workspaces/{ws}/assets", params={"path": "../evil"})
+        assert bad.status_code == 400
+
+        ok = await ac.delete(f"/api/workspaces/{ws}/assets", params={"path": "figures/fig1.png"})
+        assert ok.status_code == 200
+        assert not asset.exists()
+
+        missing = await ac.delete(f"/api/workspaces/{ws}/assets", params={"path": "figures/fig1.png"})
+        assert missing.status_code == 404

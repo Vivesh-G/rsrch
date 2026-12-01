@@ -27,14 +27,20 @@ export function useNotes({
 
   const notesCacheRef = useRef<Record<string, string>>({});
   notesCacheRef.current = notesCache;
-  const noteSaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const noteSaveTimersRef = useRef<Map<string, ReturnType<typeof setTimeout>>>(new Map());
+  const dirtyDocsRef = useRef<Set<string>>(new Set());
+  const editedDocsRef = useRef<Set<string>>(new Set());
   const saveTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const autoCompileDelayRef = useRef(autoCompileDelay ?? DEFAULT_SETTINGS.auto_compile_delay);
   autoCompileDelayRef.current = autoCompileDelay ?? DEFAULT_SETTINGS.auto_compile_delay;
 
   useEffect(() => {
+    const timers = noteSaveTimersRef.current;
     return () => {
-      if (noteSaveTimerRef.current) clearTimeout(noteSaveTimerRef.current);
+      for (const timer of timers.values()) {
+        clearTimeout(timer);
+      }
+      timers.clear();
       if (saveTimeoutRef.current) clearTimeout(saveTimeoutRef.current);
     };
   }, []);
@@ -51,6 +57,7 @@ export function useNotes({
 
     const res = await api.compileDocument(docId);
     if (res?.status === 'success') {
+      api.invalidateSynctexCache(docId);
       emitEvent('latex-compiled', { docId });
       emitEvent('latex-errors', { docId, errors: [] });
       return true;
@@ -64,31 +71,40 @@ export function useNotes({
     return true;
   }, [workspacesRef]);
 
-  // Load note for active document — keyed strictly on id/name so typing never retriggers fetch.
+  // Load note for active document — use localStorage optimistically, then always
+  // reconcile with backend if the user hasn't edited this doc yet.
   useEffect(() => {
     if (!activeDocId) return;
-    if (notesCacheRef.current[activeDocId] !== undefined) return;
 
     const cachedLocal = readRawStored(STORAGE_KEYS.noteForDoc(activeDocId));
-    if (cachedLocal) {
+    if (notesCacheRef.current[activeDocId] === undefined && cachedLocal !== null) {
       setNotesCache((prev) =>
         prev[activeDocId] !== undefined ? prev : { ...prev, [activeDocId]: cachedLocal },
       );
-      return;
     }
+
+    if (dirtyDocsRef.current.has(activeDocId)) return;
 
     let cancelled = false;
     api
       .getNote(activeDocId)
       .then((data) => {
-        if (cancelled) return;
-        const content = data?.content || buildStarterNote(activeDocName);
-        setNotesCache((prev) =>
-          prev[activeDocId] !== undefined ? prev : { ...prev, [activeDocId]: content },
-        );
+        if (cancelled || editedDocsRef.current.has(activeDocId)) return;
+        let content: string;
+        if (typeof data?.content === 'string') {
+          if (data.content === '' && !data.updated_at && cachedLocal === null) {
+            content = buildStarterNote(activeDocName);
+          } else {
+            content = data.content;
+          }
+        } else {
+          content = cachedLocal !== null ? cachedLocal : buildStarterNote(activeDocName);
+        }
+        setNotesCache((prev) => (prev[activeDocId] === content ? prev : { ...prev, [activeDocId]: content }));
       })
       .catch(() => {
-        if (cancelled) return;
+        if (cancelled || editedDocsRef.current.has(activeDocId)) return;
+        if (cachedLocal !== null || notesCacheRef.current[activeDocId] !== undefined) return;
         const fallback = buildStarterNote(activeDocName);
         setNotesCache((prev) =>
           prev[activeDocId] !== undefined ? prev : { ...prev, [activeDocId]: fallback },
@@ -104,43 +120,68 @@ export function useNotes({
     (newContent: string) => {
       const id = activeDocIdRef.current;
       if (!id) return;
+      editedDocsRef.current.add(id);
+      dirtyDocsRef.current.add(id);
       setNotesCache((prev) => (prev[id] === newContent ? prev : { ...prev, [id]: newContent }));
       writeRawStored(STORAGE_KEYS.noteForDoc(id), newContent);
 
       const delay = autoCompileDelayRef.current === 0 ? 800 : (autoCompileDelayRef.current || DEFAULT_SETTINGS.auto_compile_delay);
-      if (noteSaveTimerRef.current) clearTimeout(noteSaveTimerRef.current);
-      noteSaveTimerRef.current = setTimeout(async () => {
+      const existingTimer = noteSaveTimersRef.current.get(id);
+      if (existingTimer) clearTimeout(existingTimer);
+
+      const timer = setTimeout(async () => {
+        noteSaveTimersRef.current.delete(id);
+        const latestContent = notesCacheRef.current[id] ?? newContent;
+        if (activeDocIdRef.current === id) {
+          setSaveStatus('saving');
+        }
         try {
-          await api.saveNote(id, newContent);
+          await api.saveNote(id, latestContent);
+          if (notesCacheRef.current[id] === latestContent) {
+            dirtyDocsRef.current.delete(id);
+          }
+          let compileOk = true;
           if (autoCompileDelayRef.current !== 0) {
-            const compiled = await compileLatex(id);
-            if (!compiled) flashSaveStatus('error', 4000);
+            compileOk = await compileLatex(id);
+          }
+          if (activeDocIdRef.current === id) {
+            setLastSavedTime(
+              new Date().toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' }),
+            );
+            flashSaveStatus(compileOk ? 'saved' : 'error', compileOk ? 2500 : 4000);
           }
         } catch (err) {
           console.warn('Save or compile failed', err);
+          if (activeDocIdRef.current === id) {
+            flashSaveStatus('error', 4000);
+          }
         }
       }, delay);
+      noteSaveTimersRef.current.set(id, timer);
     },
     [activeDocIdRef, compileLatex, flashSaveStatus],
   );
 
-  // Flush any pending note save when tab becomes hidden.
+  // Flush all pending dirty note saves when tab becomes hidden.
   useEffect(() => {
     const handleVisibilityChange = () => {
       if (document.visibilityState !== 'hidden') return;
-      const id = activeDocIdRef.current;
-      if (!id || !noteSaveTimerRef.current) return;
-      clearTimeout(noteSaveTimerRef.current);
-      noteSaveTimerRef.current = null;
-      const content = notesCacheRef.current[id];
-      if (content !== undefined) {
-        writeRawStored(STORAGE_KEYS.noteForDoc(id), content);
-        api.saveNote(id, content).catch(() => {});
+      for (const [docId, timer] of noteSaveTimersRef.current.entries()) {
+        clearTimeout(timer);
+        noteSaveTimersRef.current.delete(docId);
+      }
+      for (const docId of Array.from(dirtyDocsRef.current)) {
+        const content = notesCacheRef.current[docId];
+        if (content !== undefined) {
+          writeRawStored(STORAGE_KEYS.noteForDoc(docId), content);
+          api.saveNote(docId, content).catch(() => {});
+        }
+        dirtyDocsRef.current.delete(docId);
       }
     };
     document.addEventListener('visibilitychange', handleVisibilityChange);
     return () => document.removeEventListener('visibilitychange', handleVisibilityChange);
-  }, [activeDocIdRef]);
+  }, []);
 
   const handleAddToNoteFromPdf = useCallback(
     (quoteText: string, pageNumber: number) => {
@@ -157,6 +198,7 @@ export function useNotes({
           : buildStarterNote(docTitle);
       const updatedNote = `${currentNote ? currentNote.trimEnd() : ''}\n\n> "${cleanQuote}" [p. ${pageNumber}]\n`;
 
+      editedDocsRef.current.add(id);
       setNotesCache((prev) => (prev[id] === updatedNote ? prev : { ...prev, [id]: updatedNote }));
       writeRawStored(STORAGE_KEYS.noteForDoc(id), updatedNote);
       api.saveNote(id, updatedNote).catch(() => {});
@@ -168,22 +210,30 @@ export function useNotes({
     async (overrideContent?: string) => {
       const id = activeDocIdRef.current;
       if (!id) return;
-      if (noteSaveTimerRef.current) clearTimeout(noteSaveTimerRef.current);
+      const existingTimer = noteSaveTimersRef.current.get(id);
+      if (existingTimer) {
+        clearTimeout(existingTimer);
+        noteSaveTimersRef.current.delete(id);
+      }
       const contentToSave =
-        overrideContent !== undefined ? overrideContent : notesCacheRef.current[id] || '';
+        overrideContent !== undefined ? overrideContent : notesCacheRef.current[id] ?? '';
 
+      editedDocsRef.current.add(id);
       setSaveStatus('saving');
       writeRawStored(STORAGE_KEYS.noteForDoc(id), contentToSave);
 
+      let saveOk = true;
       let compileOk = true;
       try {
         await api.saveNote(id, contentToSave);
+        dirtyDocsRef.current.delete(id);
       } catch (err) {
+        saveOk = false;
         compileOk = false;
         console.warn('API saveNote failed, saved locally:', err);
       }
 
-      if (compileOk) {
+      if (saveOk) {
         try {
           compileOk = await compileLatex(id);
         } catch (err) {
@@ -192,10 +242,12 @@ export function useNotes({
         }
       }
 
-      setLastSavedTime(
-        new Date().toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' }),
-      );
-      flashSaveStatus(compileOk ? 'saved' : 'error', compileOk ? 3000 : 4000);
+      if (saveOk) {
+        setLastSavedTime(
+          new Date().toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' }),
+        );
+      }
+      flashSaveStatus(saveOk && compileOk ? 'saved' : 'error', saveOk && compileOk ? 3000 : 4000);
     },
     [activeDocIdRef, compileLatex, flashSaveStatus],
   );
@@ -217,6 +269,13 @@ export function useNotes({
   }, []);
 
   const clearNote = useCallback((docId: string) => {
+    const timer = noteSaveTimersRef.current.get(docId);
+    if (timer) {
+      clearTimeout(timer);
+      noteSaveTimersRef.current.delete(docId);
+    }
+    dirtyDocsRef.current.delete(docId);
+    editedDocsRef.current.delete(docId);
     setNotesCache((prev) => {
       if (!(docId in prev)) return prev;
       const copy = { ...prev };

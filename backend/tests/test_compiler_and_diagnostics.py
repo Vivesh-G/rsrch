@@ -118,3 +118,32 @@ def test_prune_all_builds_enforces_per_doc_and_global_caps(tmp_path, monkeypatch
     assert not stale_tmp.exists()
     assert fresh_tmp.exists()
 
+
+def test_parse_diagnostics_lineless_fatal_wrapped_warning_and_single_line_overfull():
+    stderr = "error: failed to open input file missing.tex\n"
+    log_content = (
+        "! Undefined control sequence.\n"
+        "See section l.99 for details\n"
+        "l.17 \\badcmd\n"
+        "LaTeX Warning: Citation `foo' on page 1 undefined\n"
+        "               on input line 52.\n"
+        "Overfull \\hbox (4.0pt too wide) in paragraph at line 88\n"
+    )
+    diags = parse_diagnostics(stderr, log_content)
+    assert any(d.severity == "error" and d.line is None and "missing.tex" in d.message for d in diags)
+    assert any(d.severity == "error" and d.line == 17 for d in diags)
+    assert any(d.severity == "warning" and d.line == 52 for d in diags)
+    assert any(d.severity == "warning" and d.line == 88 for d in diags)
+
+
+def test_build_key_changes_when_workspace_assets_change(tmp_path):
+    assets = tmp_path / "assets"
+    assets.mkdir()
+    bib = assets / "references.bib"
+    bib.write_text("@article{a, title={First}}", encoding="utf-8")
+    k1 = compiler.get_build_key("\\documentclass{article}", "doc.tex", assets_dir=assets)
+
+    bib.write_text("@article{a, title={Updated Title}}", encoding="utf-8")
+    k2 = compiler.get_build_key("\\documentclass{article}", "doc.tex", assets_dir=assets)
+    assert k1 != k2
+

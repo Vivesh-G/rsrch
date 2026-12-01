@@ -8,12 +8,14 @@ import {
 import { countWords } from '../utils/document';
 import { computePopoverCoords } from '../utils/dom';
 import { emitEvent } from '../utils/events';
+import { useOutsideClick } from '../hooks/useOutsideClick';
 
 interface LiveMarkdownEditorProps {
   content: string;
   onChange: (content: string) => void;
   onManualSave?: (content: string) => void;
   onWordCountChange?: (count: number) => void;
+  getLatestContentRef?: React.MutableRefObject<(() => string) | null>;
 }
 
 interface MarkdownSlashCommand extends BaseSlashCommandItem {
@@ -34,13 +36,22 @@ function esc(s: string): string {
 
 function inline(md: string): string {
   let h = esc(md);
+
+  // Protect inline code spans first so inner markdown, links, and #tags are untouched
+  const codeSpans: string[] = [];
+  h = h.replace(/`([^`]+)`/g, (_m, code) => {
+    const idx = codeSpans.push(`<code>${code}</code>`) - 1;
+    return `\u0000CODE${idx}\u0000`;
+  });
+
+  // Render formatting and links before #tags; require start-of-string or whitespace
+  // before #tags so HTML entities (e.g. &#39;) and URL #fragments are never matched.
   h = h
     .replace(/\*\*(.+?)\*\*/g, '<b>$1</b>')
     .replace(/(^|\W)\*(.+?)\*/g, '$1<i>$2</i>')
-    .replace(/`(.+?)`/g, '<code>$1</code>')
     .replace(/\[([^\]]+)\]\((https?:[^)]+)\)/g, '<a href="$2" target="_blank" rel="noopener">$1</a>')
     .replace(/\[\[([^\]]+)\]\]/g, '<span class="wiki">[[ $1 ]]</span>')
-    .replace(/#(\w+)/g, '<span class="wiki">#$1</span>');
+    .replace(/(^|\s)#(\w+)/g, '$1<span class="wiki">#$2</span>');
 
   // Match [p. 1], [p.1], [page 1], [Page 1], [p1], or [1] for clickable PDF page jump badges
   h = h.replace(
@@ -50,6 +61,10 @@ function inline(md: string): string {
       return `${prefix}<span class="pdf-page-ref" data-page="${pageNum}" role="button" tabindex="0" title="Jump to page ${pageNum} in PDF">[${pageNum}]</span>`;
     }
   );
+
+  if (codeSpans.length > 0) {
+    h = h.replace(/\u0000CODE(\d+)\u0000/g, (_m, idx) => codeSpans[Number(idx)] ?? '');
+  }
 
   return h;
 }
@@ -67,10 +82,10 @@ function renderBlock(src: string): string {
     return `<blockquote>${inline(m[1])}</blockquote>`;
   }
   if ((m = t.match(/^-\s\[x\]\s+(.*)/i))) {
-    return `<div class="task"><span class="chk done"><svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"></polyline></svg></span><span>${inline(m[1])}</span></div>`;
+    return `<div class="task"><span class="chk done" role="checkbox" aria-checked="true" tabindex="0"><svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"></polyline></svg></span><span>${inline(m[1])}</span></div>`;
   }
   if ((m = t.match(/^-\s\[\s\]\s+(.*)/))) {
-    return `<div class="task"><span class="chk"></span><span>${inline(m[1])}</span></div>`;
+    return `<div class="task"><span class="chk" role="checkbox" aria-checked="false" tabindex="0"></span><span>${inline(m[1])}</span></div>`;
   }
   if ((m = t.match(/^-\s+(.*)/))) {
     return `<div>• ${inline(m[1])}</div>`;
@@ -148,9 +163,13 @@ export const LiveMarkdownEditor: React.FC<LiveMarkdownEditorProps> = ({
   onChange,
   onManualSave,
   onWordCountChange,
+  getLatestContentRef,
 }) => {
   const editorRef = useRef<HTMLDivElement>(null);
+  const menuContainerRef = useRef<HTMLDivElement>(null);
   const debounceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const lastEmittedContentRef = useRef<string | null>(null);
+  const hasPendingChangeRef = useRef<boolean>(false);
   const activeSlashLineRef = useRef<HTMLElement | null>(null);
   const lastWordCountRef = useRef<number>(-1);
 
@@ -172,16 +191,42 @@ export const LiveMarkdownEditor: React.FC<LiveMarkdownEditorProps> = ({
   const slashMenuRef = useRef(slashMenu);
   slashMenuRef.current = slashMenu;
 
+  const closeSlashMenu = useCallback(
+    () => setSlashMenu((prev) => (prev.open ? { ...prev, open: false } : prev)),
+    [],
+  );
+  useOutsideClick(menuContainerRef, slashMenu.open, closeSlashMenu);
+
   const collectMD = useCallback((): string => {
     if (!editorRef.current) return '';
     return Array.from(editorRef.current.children)
       .map((el) => {
         const line = el as HTMLElement;
+        if (line.classList.contains('editing')) {
+          return line.textContent?.replace(/\r?\n/g, '') || '';
+        }
         if (line.dataset.source !== undefined) return line.dataset.source;
         return line.textContent?.replace(/\r?\n/g, '') || '';
       })
       .join('\n');
   }, []);
+
+  useEffect(() => {
+    if (!getLatestContentRef) return;
+    getLatestContentRef.current = () => {
+      if (debounceTimerRef.current) {
+        clearTimeout(debounceTimerRef.current);
+        debounceTimerRef.current = null;
+      }
+      hasPendingChangeRef.current = false;
+      const md = collectMD();
+      lastEmittedContentRef.current = md;
+      return md;
+    };
+    return () => {
+      getLatestContentRef.current = null;
+    };
+  }, [getLatestContentRef, collectMD]);
 
   const updateWordCount = useCallback(() => {
     const md = collectMD();
@@ -194,7 +239,11 @@ export const LiveMarkdownEditor: React.FC<LiveMarkdownEditorProps> = ({
     }
 
     if (debounceTimerRef.current) clearTimeout(debounceTimerRef.current);
+    hasPendingChangeRef.current = true;
     debounceTimerRef.current = setTimeout(() => {
+      debounceTimerRef.current = null;
+      hasPendingChangeRef.current = false;
+      lastEmittedContentRef.current = md;
       onChange(md);
     }, 250);
   }, [collectMD, onChange, onWordCountChange]);
@@ -432,9 +481,18 @@ export const LiveMarkdownEditor: React.FC<LiveMarkdownEditorProps> = ({
 
   useEffect(() => {
     const editor = editorRef.current;
-    if (editor && editor.children.length > 0 && collectMD() === content) {
-      return;
+    if (editor && editor.children.length > 0) {
+      if (collectMD() === content) {
+        return;
+      }
+      if (
+        content === lastEmittedContentRef.current &&
+        (hasPendingChangeRef.current || editor.contains(document.activeElement))
+      ) {
+        return;
+      }
     }
+    lastEmittedContentRef.current = content;
     loadLines(content);
   }, [content, collectMD, loadLines]);
 
@@ -495,7 +553,7 @@ export const LiveMarkdownEditor: React.FC<LiveMarkdownEditorProps> = ({
     };
 
     const handleFocusIn = (e: FocusEvent) => {
-      if ((e.target as HTMLElement)?.closest('.pdf-page-ref')) return;
+      if ((e.target as HTMLElement)?.closest('.pdf-page-ref, .chk')) return;
       const line = (e.target as HTMLElement)?.closest('.live-line') as HTMLElement | null;
       if (!line || line.classList.contains('editing')) return;
       line.classList.add('editing');
@@ -506,6 +564,9 @@ export const LiveMarkdownEditor: React.FC<LiveMarkdownEditorProps> = ({
       if ((e.target as HTMLElement)?.closest('.pdf-page-ref')) {
         e.preventDefault();
         e.stopPropagation();
+        return;
+      }
+      if ((e.target as HTMLElement)?.closest('.chk')) {
         return;
       }
       
@@ -536,9 +597,13 @@ export const LiveMarkdownEditor: React.FC<LiveMarkdownEditorProps> = ({
     const handleFocusOut = (e: FocusEvent) => {
       const line = (e.target as HTMLElement)?.closest('.live-line') as HTMLElement | null;
       if (!line) return;
-      if (liveEd.contains(e.relatedTarget as Node)) return;
+      const related = e.relatedTarget as HTMLElement | null;
+      const nextLine = related?.closest?.('.live-line') as HTMLElement | null;
+      if (nextLine === line) return;
       commitLine(line);
-      setSlashMenu((prev) => (prev.open ? { ...prev, open: false } : prev));
+      if (!related || !liveEd.contains(related) || nextLine !== line) {
+        setSlashMenu((prev) => (prev.open ? { ...prev, open: false } : prev));
+      }
     };
 
     const handleInput = (e: Event) => {
@@ -581,6 +646,19 @@ export const LiveMarkdownEditor: React.FC<LiveMarkdownEditorProps> = ({
       setSlashMenu((prev) => (prev.open ? { ...prev, open: false } : prev));
     };
 
+    const toggleCheckbox = (chk: Element) => {
+      const line = chk.closest('.live-line') as HTMLElement | null;
+      if (!line) return null;
+      const src = line.dataset.source || '';
+      const next = /\[x\]/i.test(src)
+        ? src.replace(/\[x\]/i, '[ ]')
+        : src.replace(/\[\s\]/, '[x]');
+      line.dataset.source = next;
+      line.innerHTML = renderBlock(next);
+      updateWordCount();
+      return line;
+    };
+
     const handleClick = (e: MouseEvent) => {
       const pageRef = (e.target as HTMLElement)?.closest('.pdf-page-ref') as HTMLElement | null;
       if (pageRef) {
@@ -593,21 +671,30 @@ export const LiveMarkdownEditor: React.FC<LiveMarkdownEditorProps> = ({
       const chk = (e.target as HTMLElement)?.closest('.chk');
       if (!chk) return;
       e.stopPropagation();
-      const line = chk.closest('.live-line') as HTMLElement | null;
-      if (!line) return;
-      const src = line.dataset.source || '';
-      const next = /\[x\]/i.test(src)
-        ? src.replace(/\[x\]/i, '[ ]')
-        : src.replace(/\[\s\]/, '[x]');
-      line.dataset.source = next;
-      line.innerHTML = renderBlock(next);
-      updateWordCount();
+      toggleCheckbox(chk);
     };
 
     const handleKeyDown = (e: KeyboardEvent) => {
+      const pageRef = (e.target as HTMLElement)?.closest('.pdf-page-ref') as HTMLElement | null;
+      if (pageRef && (e.key === 'Enter' || e.key === ' ')) {
+        e.preventDefault();
+        e.stopPropagation();
+        emitEvent('scroll-to-page', { page: parseInt(pageRef.dataset.page || '1', 10) });
+        return;
+      }
+
+      const chk = (e.target as HTMLElement)?.closest('.chk');
+      if (chk && (e.key === 'Enter' || e.key === ' ')) {
+        e.preventDefault();
+        e.stopPropagation();
+        const line = toggleCheckbox(chk);
+        (line?.querySelector('.chk') as HTMLElement | null)?.focus();
+        return;
+      }
+
       const mod = e.metaKey || e.ctrlKey;
 
-      if (e.shiftKey && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) {
+      if (!mod && !e.altKey && e.shiftKey && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) {
           const line = (e.target as HTMLElement)?.closest('.live-line') as HTMLElement | null;
           if (!hasBlockSelection && line) {
               dragStartLine = line;
@@ -659,11 +746,17 @@ export const LiveMarkdownEditor: React.FC<LiveMarkdownEditorProps> = ({
       // Ctrl + S / Cmd + S - Manual Save
       if (mod && !e.shiftKey && e.key.toLowerCase() === 's') {
         e.preventDefault();
+        e.stopPropagation();
         if (line.classList.contains('editing')) {
           line.dataset.source = line.textContent || '';
         }
         const md = collectMD();
-        if (debounceTimerRef.current) clearTimeout(debounceTimerRef.current);
+        if (debounceTimerRef.current) {
+          clearTimeout(debounceTimerRef.current);
+          debounceTimerRef.current = null;
+        }
+        hasPendingChangeRef.current = false;
+        lastEmittedContentRef.current = md;
         onChange(md);
         onManualSave?.(md);
         return;
@@ -967,19 +1060,12 @@ export const LiveMarkdownEditor: React.FC<LiveMarkdownEditorProps> = ({
               e.preventDefault();
               const lines = text.split(/\r?\n/);
               
-              selectedBlocks.slice(1).forEach(b => b.remove());
+              selectedBlocks.slice(1).forEach((b) => b.remove());
               const first = selectedBlocks[0];
-              first.textContent = lines[0];
-              first.dataset.source = lines[0];
               ensureEditing(first);
-              if (lines.length > 1) {
-                  insertTemplateLines(first, lines.slice(1));
-              } else {
-                  placeCaretEnd(first);
-              }
               first.classList.remove('selected-block');
               hasBlockSelection = false;
-              updateWordCount();
+              insertTemplateLines(first, lines);
               return;
           }
       }
@@ -1067,7 +1153,7 @@ export const LiveMarkdownEditor: React.FC<LiveMarkdownEditorProps> = ({
       liveEd.removeEventListener('copy', handleCopyCut);
       liveEd.removeEventListener('cut', handleCopyCut);
     };
-  }, [updateWordCount, collectMD, onChange, onManualSave, executeCommand]);
+  }, [updateWordCount, collectMD, onChange, onManualSave, executeCommand, insertTemplateLines]);
 
   return (
     <div className="live-editor-container">
@@ -1083,6 +1169,7 @@ export const LiveMarkdownEditor: React.FC<LiveMarkdownEditorProps> = ({
         onSelect={executeCommand}
         onHoverIndex={(idx) => setSlashMenu((prev) => ({ ...prev, selectedIndex: idx }))}
         onClose={() => setSlashMenu((prev) => ({ ...prev, open: false }))}
+        containerRef={menuContainerRef}
       />
     </div>
   );

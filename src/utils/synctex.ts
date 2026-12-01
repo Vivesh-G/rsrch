@@ -2,6 +2,9 @@
 export const A4_PAGE_WIDTH = 595.28;
 export const A4_PAGE_HEIGHT = 841.89;
 
+// TeX scaled points per Big Point (1 bp = 65781.76 sp)
+const SP_PER_PT = 65781.76;
+
 interface SyncTexFile {
   id: number;
   path: string;
@@ -24,9 +27,15 @@ interface SyncTexBlock {
 export interface SyncTexData {
   version: string;
   unit: number;
+  magnification: number;
   offset: { x: number; y: number };
   files: Record<number, SyncTexFile>;
   blocks: SyncTexBlock[];
+}
+
+export interface PageDimensions {
+  width?: number;
+  height?: number;
 }
 
 function compareBlocksBySpecificity(a: SyncTexBlock, b: SyncTexBlock): number {
@@ -46,13 +55,15 @@ function chooseBestBlock(candidates: SyncTexBlock[]): SyncTexBlock | null {
 
 /**
  * Pure TypeScript SyncTeX parser supporting SyncTeX v1, v2, and Tectonic outputs.
- * Correctly captures negative numbers, handles column offsets, applies X/Y margins,
- * and defends against unindexed/missing input files.
+ * Correctly captures negative numbers, handles column offsets, applies Unit &
+ * Magnification scaling and X/Y offsets after headers are parsed, parses Input:
+ * records anywhere in the stream, and defends against unindexed input files.
  */
 export function parseSyncTex(rawContent: string): SyncTexData {
   const result: SyncTexData = {
     version: '',
-    unit: 65781.76,
+    unit: 1,
+    magnification: 1000,
     offset: { x: 0, y: 0 },
     files: {},
     blocks: [],
@@ -65,11 +76,15 @@ export function parseSyncTex(rawContent: string): SyncTexData {
   const lines = rawContent.split(/\r?\n/);
   let currentPageNum = 1;
   let inContent = false;
+  let rawOffsetX = 0;
+  let rawOffsetY = 0;
+  let scale = (result.unit * result.magnification) / (1000 * SP_PER_PT);
   const heightStack: number[] = [];
 
   // Header patterns
   const versionPat = /^SyncTeX Version:\s*(\S+)/i;
   const unitPat = /^Unit:\s*([0-9.]+)/i;
+  const magPat = /^Magnification:\s*([0-9.]+)/i;
   const xOffsetPat = /^X Offset:\s*(-?[0-9.]+)/i;
   const yOffsetPat = /^Y Offset:\s*(-?[0-9.]+)/i;
   const inputPat = /^Input:\s*([0-9]+)\s*:\s*(.*)/i;
@@ -94,13 +109,34 @@ export function parseSyncTex(rawContent: string): SyncTexData {
       name: `file_${fileNum}.tex`,
     };
 
+  const applyHeaderScaling = () => {
+    scale = (result.unit * result.magnification) / (1000 * SP_PER_PT);
+    result.offset.x = rawOffsetX * scale;
+    result.offset.y = rawOffsetY * scale;
+  };
+
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i].trim();
     if (!line) continue;
 
+    // Input: records can appear both in the header and inside Content:
+    const inputMatch = line.match(inputPat);
+    if (inputMatch) {
+      const fileId = parseInt(inputMatch[1], 10);
+      const filePath = inputMatch[2].trim() || `input_${fileId}.tex`;
+      const fileName = filePath.replace(/^.*[\\/]/, '') || filePath;
+      result.files[fileId] = {
+        id: fileId,
+        path: filePath,
+        name: fileName,
+      };
+      continue;
+    }
+
     if (!inContent) {
       if (line.startsWith('Content:')) {
         inContent = true;
+        applyHeaderScaling();
         continue;
       }
       let m = line.match(versionPat);
@@ -112,32 +148,28 @@ export function parseSyncTex(rawContent: string): SyncTexData {
       if (m) {
         const u = parseFloat(m[1]);
         if (Number.isFinite(u) && u > 0) {
-          result.unit = u > 1 ? u : 65781.76;
+          result.unit = u;
+        }
+        continue;
+      }
+      m = line.match(magPat);
+      if (m) {
+        const mag = parseFloat(m[1]);
+        if (Number.isFinite(mag) && mag > 0) {
+          result.magnification = mag;
         }
         continue;
       }
       m = line.match(xOffsetPat);
       if (m) {
         const ox = parseFloat(m[1]);
-        if (Number.isFinite(ox)) result.offset.x = ox / result.unit;
+        if (Number.isFinite(ox)) rawOffsetX = ox;
         continue;
       }
       m = line.match(yOffsetPat);
       if (m) {
         const oy = parseFloat(m[1]);
-        if (Number.isFinite(oy)) result.offset.y = oy / result.unit;
-        continue;
-      }
-      m = line.match(inputPat);
-      if (m) {
-        const fileId = parseInt(m[1], 10);
-        const filePath = m[2].trim() || `input_${fileId}.tex`;
-        const fileName = filePath.replace(/^.*[\\/]/, '') || filePath;
-        result.files[fileId] = {
-          id: fileId,
-          path: filePath,
-          name: fileName,
-        };
+        if (Number.isFinite(oy)) rawOffsetY = oy;
         continue;
       }
     }
@@ -145,6 +177,10 @@ export function parseSyncTex(rawContent: string): SyncTexData {
     // Page boundaries
     let m = line.match(openSheetPat);
     if (m) {
+      if (!inContent) {
+        inContent = true;
+        applyHeaderScaling();
+      }
       currentPageNum = parseInt(m[1], 10);
       heightStack.length = 0;
       continue;
@@ -160,17 +196,17 @@ export function parseSyncTex(rawContent: string): SyncTexData {
     if (m) {
       const fileNum = parseInt(m[2], 10);
       const lineNum = parseInt(m[3], 10);
-      const height = Math.max(0, parseInt(m[7], 10) / result.unit);
+      const height = Math.max(0, parseInt(m[7], 10) * scale);
       result.blocks.push({
         type: m[1] === '[' ? 'vertical' : 'horizontal',
         fileNumber: fileNum,
         file: fileFor(fileNum),
         line: lineNum,
-        left: parseInt(m[4], 10) / result.unit + result.offset.x,
-        bottom: parseInt(m[5], 10) / result.unit + result.offset.y,
-        width: Math.max(0, parseInt(m[6], 10) / result.unit),
+        left: parseInt(m[4], 10) * scale + result.offset.x,
+        bottom: parseInt(m[5], 10) * scale + result.offset.y,
+        width: Math.max(0, parseInt(m[6], 10) * scale),
         height,
-        depth: Math.max(0, parseInt(m[8], 10) / result.unit),
+        depth: Math.max(0, parseInt(m[8], 10) * scale),
         page: currentPageNum,
       });
       heightStack.push(height);
@@ -187,9 +223,9 @@ export function parseSyncTex(rawContent: string): SyncTexData {
     if (m) {
       const fileNum = parseInt(m[2], 10);
       const lineNum = parseInt(m[3], 10);
-      const width = m[6] != null ? parseInt(m[6], 10) / result.unit : undefined;
-      const height = m[7] != null ? parseInt(m[7], 10) / result.unit : undefined;
-      const depth = m[8] != null ? parseInt(m[8], 10) / result.unit : undefined;
+      const width = m[6] != null ? parseInt(m[6], 10) * scale : undefined;
+      const height = m[7] != null ? parseInt(m[7], 10) * scale : undefined;
+      const depth = m[8] != null ? parseInt(m[8], 10) * scale : undefined;
       const parentH = heightStack.length > 0 ? heightStack[heightStack.length - 1] : 10;
 
       result.blocks.push({
@@ -197,8 +233,8 @@ export function parseSyncTex(rawContent: string): SyncTexData {
         fileNumber: fileNum,
         file: fileFor(fileNum),
         line: lineNum,
-        left: parseInt(m[4], 10) / result.unit + result.offset.x,
-        bottom: parseInt(m[5], 10) / result.unit + result.offset.y,
+        left: parseInt(m[4], 10) * scale + result.offset.x,
+        bottom: parseInt(m[5], 10) * scale + result.offset.y,
         width: width != null ? Math.max(0, width) : 8,
         height: height != null ? Math.max(0, height) : parentH,
         depth: depth != null ? Math.max(0, depth) : 0,
@@ -241,27 +277,39 @@ export function syncTexLineToRect(
   data: SyncTexData,
   line: number,
   fileKey?: number,
+  pageDimensions?: PageDimensions,
 ): SyncTexBlock | null {
   const key = fileKey ?? resolveMainFileNumber(data) ?? 1;
 
   const exact = chooseBestBlock(
-    data.blocks.filter((b) => b.line === line && (b.fileNumber === key || b.fileNumber == null)),
+    data.blocks.filter((b) => b.line === line && b.fileNumber === key),
   );
-  if (exact) return exact;
+  if (exact) {
+    return clampBlockToPage(exact, pageDimensions);
+  }
 
   // Fuzzy match nearby lines
   for (let offset = 1; offset <= 5; offset++) {
     const best = chooseBestBlock(
       data.blocks.filter(
-        (b) =>
-          (b.line === line + offset || b.line === line - offset) &&
-          (b.fileNumber === key || b.fileNumber == null),
+        (b) => (b.line === line + offset || b.line === line - offset) && b.fileNumber === key,
       ),
     );
-    if (best) return best;
+    if (best) return clampBlockToPage(best, pageDimensions);
   }
 
   return null;
+}
+
+function clampBlockToPage(block: SyncTexBlock, pageDimensions?: PageDimensions): SyncTexBlock {
+  if (!pageDimensions?.width && !pageDimensions?.height) return block;
+  const maxW = pageDimensions.width ?? A4_PAGE_WIDTH;
+  const maxH = pageDimensions.height ?? A4_PAGE_HEIGHT;
+  return {
+    ...block,
+    left: Math.min(maxW, Math.max(0, block.left)),
+    bottom: Math.min(maxH, Math.max(0, block.bottom)),
+  };
 }
 
 /**
@@ -273,16 +321,19 @@ export function syncTexRectToLine(
   page: number,
   x: number,
   y: number,
-  opts?: { fx?: number; fy?: number; fileKey?: number },
+  opts?: { fx?: number; fy?: number; fileKey?: number; width?: number; height?: number },
 ): SyncTexBlock | null {
   const mainFile = opts?.fileKey ?? resolveMainFileNumber(data) ?? 1;
   const onPage = data.blocks.filter(
-    (b) => b.page === page && b.line && (b.fileNumber === mainFile || b.fileNumber == null),
+    (b) => b.page === page && b.line && b.fileNumber === mainFile,
   );
   const scope = onPage.length
     ? onPage
     : data.blocks.filter((b) => b.page === page && b.line);
   if (!scope.length) return null;
+
+  const pageWidth = opts?.width && opts.width > 0 ? opts.width : A4_PAGE_WIDTH;
+  const pageHeight = opts?.height && opts.height > 0 ? opts.height : A4_PAGE_HEIGHT;
 
   let px = x;
   let py = y;
@@ -293,8 +344,8 @@ export function syncTexRectToLine(
     Number.isFinite(opts.fx) &&
     Number.isFinite(opts.fy)
   ) {
-    px = opts.fx * A4_PAGE_WIDTH;
-    py = opts.fy * A4_PAGE_HEIGHT;
+    px = opts.fx * pageWidth;
+    py = opts.fy * pageHeight;
   }
 
   const PAD = 8;

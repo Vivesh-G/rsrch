@@ -64,17 +64,18 @@ export const Sidebar: React.FC<SidebarProps> = React.memo(({
     );
   }, [workspaces, query, loweredNotes]);
 
-  // Caret toggles expand only; row click selects. Previously both fired on
-  // one click, so collapsing a workspace also kicked you out of the open doc
-  // (select clears activeDocId).
+  // Caret toggles expand only; row click selects (and expands if collapsed,
+  // without collapsing an already-expanded workspace).
   const handleCaretClick = (e: React.MouseEvent, wsId: string) => {
     e.stopPropagation();
     onToggleWorkspaceExpand(wsId);
   };
 
-  const handleRowClick = (wsId: string) => {
-    onToggleWorkspaceExpand(wsId);
-    onSelectWorkspace(wsId);
+  const handleRowClick = (ws: Workspace) => {
+    onSelectWorkspace(ws.id);
+    if (!ws.expanded) {
+      onToggleWorkspaceExpand(ws.id);
+    }
   };
 
   return (
@@ -129,9 +130,32 @@ export const Sidebar: React.FC<SidebarProps> = React.memo(({
               <div key={w.id} className="ws-group">
                 <div
                   className={`ws-row ${isWsActive ? 'active' : ''}`}
-                  onClick={() => handleRowClick(w.id)}
+                  role="button"
+                  tabIndex={0}
+                  onClick={() => handleRowClick(w)}
+                  onKeyDown={(e) => {
+                    if (e.target !== e.currentTarget) return;
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      e.preventDefault();
+                      handleRowClick(w);
+                    }
+                  }}
                 >
-                  <span className="ws-caret" onClick={(e) => handleCaretClick(e, w.id)}>
+                  <span
+                    className="ws-caret"
+                    role="button"
+                    tabIndex={0}
+                    aria-expanded={w.expanded}
+                    aria-label={w.expanded ? `Collapse ${w.name}` : `Expand ${w.name}`}
+                    onClick={(e) => handleCaretClick(e, w.id)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        onToggleWorkspaceExpand(w.id);
+                      }
+                    }}
+                  >
                     {w.expanded ? '▾' : '▸'}
                   </span>
                   <span className="ws-name">{w.name}</span>
@@ -156,15 +180,17 @@ export const Sidebar: React.FC<SidebarProps> = React.memo(({
                     >
                       <IconPlus size={12} />
                     </button>
-                    <button
-                      className="ws-action-btn ws-delete"
-                      title={`Delete workspace "${w.name}"`}
-                      aria-label={`Delete workspace "${w.name}"`}
-                      onClick={() => onDeleteWorkspace?.(w.id)}
-                      type="button"
-                    >
-                      <IconTrash size={12} />
-                    </button>
+                    {onDeleteWorkspace && (
+                      <button
+                        className="ws-action-btn ws-delete"
+                        title={`Delete workspace "${w.name}"`}
+                        aria-label={`Delete workspace "${w.name}"`}
+                        onClick={() => onDeleteWorkspace(w.id)}
+                        type="button"
+                      >
+                        <IconTrash size={12} />
+                      </button>
+                    )}
                   </div>
                 </div>
 
@@ -182,7 +208,16 @@ export const Sidebar: React.FC<SidebarProps> = React.memo(({
                         <div
                           key={d.id}
                           className={`doc-item-row ${isDocActive ? 'active' : ''}`}
+                          role="button"
+                          tabIndex={0}
                           onClick={() => onSelectDoc(w.id, d.id)}
+                          onKeyDown={(e) => {
+                            if (e.target !== e.currentTarget) return;
+                            if (e.key === 'Enter' || e.key === ' ') {
+                              e.preventDefault();
+                              onSelectDoc(w.id, d.id);
+                            }
+                          }}
                         >
                           {isLatexDoc(d) ? (
                             <IconLatex size={13} className="doc-icon" />
@@ -212,18 +247,20 @@ export const Sidebar: React.FC<SidebarProps> = React.memo(({
                               {title}
                             </span>
                           )}
-                          <button
-                            className="doc-delete-btn"
-                            title={`Delete "${title}"`}
-                            aria-label={`Delete "${title}"`}
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              onDeleteDoc?.(d.id);
-                            }}
-                            type="button"
-                          >
-                            <IconTrash size={11} />
-                          </button>
+                          {onDeleteDoc && (
+                            <button
+                              className="doc-delete-btn"
+                              title={`Delete "${title}"`}
+                              aria-label={`Delete "${title}"`}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                onDeleteDoc(d.id);
+                              }}
+                              type="button"
+                            >
+                              <IconTrash size={11} />
+                            </button>
+                          )}
                         </div>
                       );
                     })}

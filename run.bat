@@ -4,16 +4,18 @@ cd /d "%~dp0"
 
 title Rsrch Studio
 
+if not exist "dist\index.html" (
+    echo [Rsrch Warning] Frontend build ^(dist/^) is missing. Run "npm run build" first if the UI does not load.
+)
+
 :: 1. Fast path with uv if installed
 where uv >nul 2>nul
 if %ERRORLEVEL% equ 0 (
     if not exist ".venv" (
         echo [Rsrch] Initializing environment with uv...
-        uv venv .venv
+        uv sync --no-dev
     )
     call .venv\Scripts\activate.bat
-    echo [Rsrch] Verifying dependencies...
-    uv pip install -r requirements.txt --quiet
     python main.py
     goto :done
 )
@@ -34,7 +36,7 @@ if %ERRORLEVEL% neq 0 (
 )
 
 if not exist ".venv" (
-    echo [Rsrch] Creating virtual environment (.venv)...
+    echo [Rsrch] Creating virtual environment ^(.venv^)...
     %PY_CMD% -m venv .venv
     call .venv\Scripts\activate.bat
     echo [Rsrch] Installing dependencies...

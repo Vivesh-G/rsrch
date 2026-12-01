@@ -1,4 +1,4 @@
-from typing import Optional, List
+from typing import Literal, Optional, List
 from pydantic import BaseModel, Field
 import time
 
@@ -45,6 +45,7 @@ class DocumentResponse(DocumentBase):
     id: str
     workspace_id: str
     added_at: float
+    note_title: Optional[str] = Field(default=None, max_length=255)
     page_count: int = 1
     has_file: bool = False
 
@@ -62,7 +63,7 @@ class WorkspaceResponse(WorkspaceBase):
     id: str
     expanded: bool = True
     created_at: float
-    docs: List[DocumentResponse] = []
+    docs: List[DocumentResponse] = Field(default_factory=list)
 
 
 class SearchResultItem(BaseModel):
@@ -143,7 +144,7 @@ class SettingsUpdate(BaseModel):
     gemini_model: Optional[str] = Field(default=None, max_length=60)
     gemini_api_key: Optional[str] = Field(default=None, max_length=200)
     ai_temperature: Optional[float] = Field(default=None, ge=0.0, le=2.0)
-    ai_persona: Optional[str] = Field(default=None, max_length=50)
+    ai_persona: Optional[Literal["academic", "concise", "pedagogical"]] = None
     auto_compile_delay: Optional[int] = Field(default=None, ge=0, le=10000)
     editor_font_size: Optional[int] = Field(default=None, ge=10, le=24)
     editor_word_wrap: Optional[bool] = None
@@ -155,5 +156,6 @@ class BibtexUpdate(BaseModel):
 
 
 class TestKeyPayload(BaseModel):
-    api_key: Optional[str] = None
+    api_key: Optional[str] = Field(default=None, max_length=200)
+    model: Optional[str] = Field(default=None, max_length=120)
 

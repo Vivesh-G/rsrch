@@ -1,8 +1,24 @@
 /**
  * Shared PDF page citation regex + message cleanup helpers (mirrors backend/citations.py).
  */
-export const PAGE_CITATION_RE =
-  /\[p{1,2}s?\.\s*\d+(?:\s*[-\u2013]\s*\d+)?(?:\s*,\s*(?:p{1,2}s?\.\s*)?\d+(?:\s*[-\u2013]\s*\d+)?)*\]/g;
+export const PAGE_CITATION_PATTERN =
+  '\\[p{1,2}s?\\.\\s*\\d+(?:\\s*[-\\u2013]\\s*\\d+)?(?:\\s*,\\s*(?:p{1,2}s?\\.\\s*)?\\d+(?:\\s*[-\\u2013]\\s*\\d+)?)*\\]';
+
+/** Create a fresh global RegExp instance so callers never share mutable lastIndex state. */
+export function createPageCitationRegex(): RegExp {
+  return new RegExp(PAGE_CITATION_PATTERN, 'g');
+}
+
+/** Backwards-compatible alias; prefer createPageCitationRegex() or matchPageCitations(). */
+export const PAGE_CITATION_RE = createPageCitationRegex();
+
+export function hasPageCitation(text: string): boolean {
+  return new RegExp(PAGE_CITATION_PATTERN).test(text);
+}
+
+export function matchPageCitations(text: string): RegExpMatchArray[] {
+  return Array.from(text.matchAll(createPageCitationRegex()));
+}
 
 export function extractCitationPages(marker: string): number[] {
   const pages = new Set<number>();
@@ -22,7 +38,7 @@ export function extractCitationPages(marker: string): number[] {
 
 export function stripLeakedDspyMarkers(text: string): string {
   return (text || '')
-    .replace(/\[\[\s*##.*?##\s*\]*\]?/g, '')
-    .replace(/\[\[\s*##\s*completed\b.*$/gim, '')
+    .replace(/\[\[\s*##[\s\S]*?##\s*\]*\]?/g, '')
+    .replace(/\[\[\s*##\s*completed\b[\s\S]*$/gim, '')
     .trim();
 }

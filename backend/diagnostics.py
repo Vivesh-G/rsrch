@@ -23,6 +23,7 @@ def parse_diagnostics(stderr: str, log_content: str) -> list[Diagnostic]:
     
     # 1. Parse stderr for Tectonic errors (supports Windows drive letters e.g. C:\...)
     stderr_pattern = re.compile(r"error:\s+((?:[a-zA-Z]:)?[^:]+):(\d+)(?::(\d+))?:\s+(.+)")
+    stderr_plain_pattern = re.compile(r"^\s*error:\s+(.+)")
     for line in stderr.splitlines():
         if match := stderr_pattern.search(line):
             add_diag(Diagnostic(
@@ -31,6 +32,11 @@ def parse_diagnostics(stderr: str, log_content: str) -> list[Diagnostic]:
                 line=int(match.group(2)),
                 column=int(match.group(3)) if match.group(3) else None,
                 message=match.group(4).strip()
+            ))
+        elif match := stderr_plain_pattern.match(line):
+            add_diag(Diagnostic(
+                severity="error",
+                message=match.group(1).strip()
             ))
 
     # 2. Parse standard LaTeX / TeX log
@@ -46,10 +52,9 @@ def parse_diagnostics(stderr: str, log_content: str) -> list[Diagnostic]:
             line_no = None
             j = i + 1
             while j < min(i + 8, len(lines)):
-                if "l." in lines[j]:
-                    if match := re.search(r"l\.(\d+)", lines[j]):
-                        line_no = int(match.group(1))
-                        break
+                if match := re.match(r"^l\.(\d+)", lines[j]):
+                    line_no = int(match.group(1))
+                    break
                 j += 1
             add_diag(Diagnostic(
                 severity="error",
@@ -60,9 +65,22 @@ def parse_diagnostics(stderr: str, log_content: str) -> list[Diagnostic]:
                 i = j
             
         elif line.startswith("LaTeX Warning:") or (line.startswith("Package") and "Warning:" in line):
-            msg = line
-            if line.startswith("LaTeX Warning:"):
-                msg = line[14:].strip()
+            msg = line[14:].strip() if line.startswith("LaTeX Warning:") else line.strip()
+            # Join wrapped continuation lines (TeX wraps at ~79 chars, often
+            # indenting or prefixing with "(pkg)").
+            j = i + 1
+            while j < min(i + 5, len(lines)):
+                cont = lines[j]
+                if not cont.strip():
+                    break
+                if cont.startswith(("! ", "LaTeX Warning:", "Package ", "Overfull", "Underfull")):
+                    break
+                if cont[0].isspace() or cont.startswith("("):
+                    msg = f"{msg} {cont.strip()}"
+                    j += 1
+                else:
+                    break
+            i = j - 1
             line_no = None
             if match := re.search(r"on input line (\d+)", msg):
                 line_no = int(match.group(1))
@@ -74,7 +92,7 @@ def parse_diagnostics(stderr: str, log_content: str) -> list[Diagnostic]:
             
         elif line.startswith("Overfull") or line.startswith("Underfull"):
             line_no = None
-            if match := re.search(r"lines (\d+)--(\d+)", line):
+            if match := re.search(r"(?:at lines? |lines )(\d+)(?:--\d+)?", line):
                 line_no = int(match.group(1))
             add_diag(Diagnostic(
                 severity="warning",

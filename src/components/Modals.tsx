@@ -51,14 +51,17 @@ export const NewWorkspaceModal: React.FC<NewWorkspaceModalProps> = ({
   onCancel,
   onCreate,
 }) => {
-  const [name, setName] = useState('Projects');
+  const [name, setName] = useState('');
   const inputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
-    if (open) {
-      setName('Projects');
-      setTimeout(() => inputRef.current?.select(), 50);
-    }
+    if (!open) return;
+    setName('');
+    const timer = setTimeout(() => {
+      inputRef.current?.focus();
+      inputRef.current?.select();
+    }, 50);
+    return () => clearTimeout(timer);
   }, [open]);
 
   const submit = () => {
@@ -86,11 +89,11 @@ export const NewWorkspaceModal: React.FC<NewWorkspaceModalProps> = ({
         onKeyDown={(e) => {
           if (e.key === 'Enter') {
             e.preventDefault();
-            if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+            if (e.nativeEvent.isComposing) return;
             submit();
           }
         }}
-        placeholder="Enter workspace name"
+        placeholder="e.g. Literature Review"
         maxLength={60}
       />
       <div className="modal-actions">

@@ -21,6 +21,7 @@ export const Resizer: React.FC<ResizerProps> = ({
       aria-orientation="vertical"
       aria-label={ariaLabel}
       tabIndex={0}
+      style={{ touchAction: 'none' }}
       onMouseDown={(e) => {
         e.preventDefault();
         onDragStart(e.clientX);
@@ -28,7 +29,6 @@ export const Resizer: React.FC<ResizerProps> = ({
       onTouchStart={(e) => {
         const t = e.touches[0];
         if (t) {
-          e.preventDefault();
           onDragStart(t.clientX);
         }
       }}

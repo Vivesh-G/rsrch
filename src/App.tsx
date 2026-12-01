@@ -3,7 +3,8 @@ import { Reorder, useDragControls } from 'framer-motion';
 import type { AppSettings } from './types';
 import { DEFAULT_SETTINGS, PANEL_IDS, type PanelId } from './config/defaults';
 import { api } from './services/api';
-import { onEvent, queuePendingInverseSync } from './utils/events';
+import { emitEvent, onEvent, queuePendingInverseSync } from './utils/events';
+import { cancelSyncTexPulse } from './utils/embedpdf';
 import { readRawStored, readStoredJson, STORAGE_KEYS, writeRawStored, writeStoredJson } from './utils/storage';
 import { usePanelLayout } from './hooks/usePanelLayout';
 import { useWorkspaces } from './hooks/useWorkspaces';
@@ -33,6 +34,11 @@ const DocViewer = lazy(() =>
 // invalidating (and re-rendering every row) on each note keystroke.
 const EMPTY_NOTES_CACHE: Record<string, string> = {};
 const FULL_PANEL_STYLE: React.CSSProperties = { width: '100%', height: '100%' };
+
+function sanitizeSettingsForStorage(settings: Partial<AppSettings>): Omit<Partial<AppSettings>, 'gemini_api_key'> {
+  const { gemini_api_key: _omitted, ...safe } = settings;
+  return safe;
+}
 
 interface PanelMeta {
   label: string;
@@ -92,11 +98,17 @@ const PanelWrapper = React.forwardRef<HTMLLIElement, PanelWrapperProps>(
         style={{ ...style, position: 'relative', height: '100%', display: 'flex', flexDirection: 'row' }}
         dragListener={false}
         dragControls={controls}
-        className={className}
         layout="position"
       >
         {resizer}
-        <div style={{ flex: 1, display: 'flex', minWidth: 0, flexDirection: 'column', height: '100%' }}>
+        <div
+          className={className}
+          style={
+            className
+              ? { flex: 1, height: '100%' }
+              : { flex: 1, display: 'flex', minWidth: 0, flexDirection: 'column', height: '100%' }
+          }
+        >
           {children(dragHandleNode)}
         </div>
       </Reorder.Item>
@@ -112,11 +124,14 @@ export const App: React.FC = () => {
 
   const [settings, setSettings] = useState<AppSettings>(() => ({
     ...DEFAULT_SETTINGS,
-    ...readStoredJson<Partial<AppSettings>>(STORAGE_KEYS.settings, {}),
+    ...sanitizeSettingsForStorage(readStoredJson<Partial<AppSettings>>(STORAGE_KEYS.settings, {})),
   }));
+  const settingsRef = useRef(settings);
+  settingsRef.current = settings;
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
   const [isFirstRun, setIsFirstRun] = useState(false);
   const [pendingChatSend, setPendingChatSend] = useState<string | null>(null);
+  const pendingChatAppendRef = useRef<string | null>(null);
 
   const layout = usePanelLayout();
 
@@ -149,11 +164,13 @@ export const App: React.FC = () => {
       .getSettings()
       .then((backendSettings) => {
         if (!mounted) return;
-        setSettings((prev) => {
-          const merged = { ...prev, ...backendSettings };
-          writeStoredJson(STORAGE_KEYS.settings, merged);
-          return merged;
-        });
+        const merged: AppSettings = {
+          ...settingsRef.current,
+          ...backendSettings,
+          gemini_api_key: '',
+        };
+        setSettings(merged);
+        writeStoredJson(STORAGE_KEYS.settings, sanitizeSettingsForStorage(merged));
         const onboarded = readRawStored(STORAGE_KEYS.onboarded);
         if (!onboarded && !backendSettings.gemini_api_key_set) {
           setIsFirstRun(true);
@@ -161,6 +178,7 @@ export const App: React.FC = () => {
         }
       })
       .catch(() => {
+        if (!mounted) return;
         if (!readRawStored(STORAGE_KEYS.onboarded)) {
           setIsFirstRun(true);
           setIsSettingsOpen(true);
@@ -170,6 +188,11 @@ export const App: React.FC = () => {
       mounted = false;
     };
   }, []);
+
+  // Cancel any pending SyncTeX highlight pulse when switching documents.
+  useEffect(() => {
+    cancelSyncTexPulse();
+  }, [ws.activeDocId]);
 
   // Update CSS variables when settings change (like font size)
   useEffect(() => {
@@ -181,8 +204,9 @@ export const App: React.FC = () => {
 
   const handleSaveSettings = useCallback(async (updated: Partial<AppSettings>) => {
     const saved = await api.updateSettings(updated);
-    setSettings(saved);
-    writeStoredJson(STORAGE_KEYS.settings, saved);
+    const cleanSaved: AppSettings = { ...saved, gemini_api_key: '' };
+    setSettings(cleanSaved);
+    writeStoredJson(STORAGE_KEYS.settings, sanitizeSettingsForStorage(cleanSaved));
     writeRawStored(STORAGE_KEYS.onboarded, 'true');
     setIsFirstRun(false);
   }, []);
@@ -195,6 +219,31 @@ export const App: React.FC = () => {
       layout.setPanelOpen('chat', true);
     });
   }, [layout.setPanelOpen]);
+
+  // Open Chat panel when 'rsrch:chat-append' fires while Chat is closed, and
+  // re-deliver the prompt once ChatPanel mounts.
+  const isChatOpenRef = useRef(layout.openPanels.chat);
+  isChatOpenRef.current = layout.openPanels.chat;
+  useEffect(() => {
+    return onEvent('chat-append', (detail) => {
+      if (typeof detail?.text !== 'string' || !detail.text.trim()) return;
+      if (isChatOpenRef.current) return;
+      pendingChatAppendRef.current = pendingChatAppendRef.current
+        ? `${pendingChatAppendRef.current}\n\n${detail.text}`
+        : detail.text;
+      layout.setPanelOpen('chat', true);
+    });
+  }, [layout.setPanelOpen]);
+
+  useEffect(() => {
+    if (!layout.openPanels.chat || !pendingChatAppendRef.current) return;
+    const text = pendingChatAppendRef.current;
+    pendingChatAppendRef.current = null;
+    const raf = requestAnimationFrame(() => {
+      emitEvent('chat-append', { text });
+    });
+    return () => cancelAnimationFrame(raf);
+  }, [layout.openPanels.chat]);
 
   // Inverse-search fallback: open Notes panel and queue SyncTeX target if closed.
   const isNotesOpenRef = useRef(layout.openPanels.notes);
@@ -229,6 +278,14 @@ export const App: React.FC = () => {
   const handleCloseAssets = useCallback(() => layout.setPanelOpen('assets', false), [layout.setPanelOpen]);
   const handleCloseBibtex = useCallback(() => layout.setPanelOpen('bibtex', false), [layout.setPanelOpen]);
   const handleToggleChat = useCallback(() => layout.togglePanel('chat'), [layout.togglePanel]);
+  const handlePendingSendConsumed = useCallback(() => setPendingChatSend(null), []);
+  const handleOpenSettings = useCallback(() => setIsSettingsOpen(true), []);
+  const handleCloseSettings = useCallback(() => {
+    setIsSettingsOpen(false);
+    setIsFirstRun(false);
+    writeRawStored(STORAGE_KEYS.onboarded, 'true');
+  }, []);
+  const handleOpenNewWorkspace = useCallback(() => ws.setNewWorkspaceOpen(true), [ws.setNewWorkspaceOpen]);
 
   const sidebarStyle = useMemo(
     () => ({ width: layout.sidebarCollapsed ? undefined : `${layout.sidebarWidth}px` }),
@@ -293,7 +350,7 @@ export const App: React.FC = () => {
               activeWorkspaceId={ws.activeWorkspace?.id ?? null}
               activeWorkspaceName={ws.activeWorkspace?.name ?? null}
               pendingSend={pendingChatSend}
-              onPendingSendConsumed={() => setPendingChatSend(null)}
+              onPendingSendConsumed={handlePendingSendConsumed}
               style={FULL_PANEL_STYLE}
               dragHandle={dragHandle}
               onClose={handleCloseChat}
@@ -364,7 +421,7 @@ export const App: React.FC = () => {
         onToggleChat={handleToggleChat}
         userName={settings.user_name}
         hasApiKey={settings.gemini_api_key_set}
-        onOpenSettings={() => setIsSettingsOpen(true)}
+        onOpenSettings={handleOpenSettings}
       />
 
       <div
@@ -384,7 +441,7 @@ export const App: React.FC = () => {
           onSelectWorkspace={ws.selectWorkspace}
           onToggleWorkspaceExpand={ws.toggleWorkspaceExpand}
           onSelectDoc={ws.selectDoc}
-          onCreateWorkspace={() => ws.setNewWorkspaceOpen(true)}
+          onCreateWorkspace={handleOpenNewWorkspace}
           onAddDocToWorkspace={ws.openFilePicker}
           onAddLatexDocToWorkspace={ws.handleAddLatexDoc}
           onDeleteWorkspace={ws.requestDeleteWorkspace}
@@ -431,7 +488,7 @@ export const App: React.FC = () => {
               const meta = PANEL_META[panelId];
               const panelFlexStyle: React.CSSProperties = {
                 flex: `${layout.panelWeights[panelId] ?? 1} 1 0`,
-                minWidth: 0,
+                ...(panelId !== 'viewer' ? { minWidth: 0 } : {}),
                 width: '100%',
                 height: '100%',
                 ...(meta.zIndex !== undefined ? { zIndex: meta.zIndex } : {}),
@@ -510,10 +567,7 @@ export const App: React.FC = () => {
       />
       <SettingsModal
         isOpen={isSettingsOpen}
-        onClose={() => {
-          setIsSettingsOpen(false);
-          writeRawStored(STORAGE_KEYS.onboarded, 'true');
-        }}
+        onClose={handleCloseSettings}
         settings={settings}
         onSaveSettings={handleSaveSettings}
         isFirstRun={isFirstRun}

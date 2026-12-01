@@ -1,10 +1,10 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef, useMemo } from 'react';
 import type { AppSettings } from '../types';
 import { DEFAULT_SETTINGS, GEMINI_MODELS } from '../config/defaults';
 import { api } from '../services/api';
+import { Modal } from './Modal';
 import { ConfirmModal } from './Modals';
 import {
-  IconClose,
   IconSettings,
   IconKey,
   IconSparkles,
@@ -25,6 +25,25 @@ interface SettingsModalProps {
 
 type SettingsTab = 'profile' | 'ai' | 'editor' | 'system';
 
+interface HealthStatus {
+  status: string;
+  version: string;
+  tectonic_available: boolean;
+  db_ok: boolean;
+  default_model?: string;
+}
+
+function checkLocalStorageAvailable(): boolean {
+  try {
+    const key = '__rsrch_storage_test__';
+    localStorage.setItem(key, '1');
+    localStorage.removeItem(key);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export const SettingsModal: React.FC<SettingsModalProps> = ({
   isOpen,
   onClose,
@@ -39,10 +58,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   // Form states
   const [userName, setUserName] = useState(settings.user_name || DEFAULT_SETTINGS.user_name);
   const [userAffiliation, setUserAffiliation] = useState(settings.user_affiliation || DEFAULT_SETTINGS.user_affiliation);
-  const [geminiModel, setGeminiModel] = useState(() => {
-    const found = GEMINI_MODELS.find((m) => m.id === settings.gemini_model);
-    return found ? found.id : DEFAULT_SETTINGS.gemini_model;
-  });
+  const [geminiModel, setGeminiModel] = useState(
+    () => settings.gemini_model || DEFAULT_SETTINGS.gemini_model
+  );
   const [apiKeyInput, setApiKeyInput] = useState('');
   const [showApiKey, setShowApiKey] = useState(false);
   const [aiTemperature, setAiTemperature] = useState(settings.ai_temperature ?? DEFAULT_SETTINGS.ai_temperature);
@@ -59,12 +77,32 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const [saveSuccess, setSaveSuccess] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
   const [confirmResetOpen, setConfirmResetOpen] = useState(false);
+  const [health, setHealth] = useState<HealthStatus | null>(null);
+  const [healthLoading, setHealthLoading] = useState(false);
+  const [healthError, setHealthError] = useState<string | null>(null);
+  const [storageOk, setStorageOk] = useState<boolean>(() => checkLocalStorageAvailable());
+
+  const saveSuccessTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const modelOptions = useMemo(() => {
+    const base: { id: string; name: string; desc: string }[] = [...GEMINI_MODELS];
+    const configured = settings.gemini_model?.trim();
+    if (configured && !base.some((m) => m.id === configured)) {
+      base.unshift({
+        id: configured,
+        name: configured,
+        desc: 'Configured on backend',
+      });
+    }
+    return base;
+  }, [settings.gemini_model]);
+
+  const isPresetModel = modelOptions.some((m) => m.id === geminiModel);
 
   const applyPreferencesToForm = (src: AppSettings) => {
     setUserName(src.user_name || DEFAULT_SETTINGS.user_name);
     setUserAffiliation(src.user_affiliation || DEFAULT_SETTINGS.user_affiliation);
-    const found = GEMINI_MODELS.find((m) => m.id === src.gemini_model);
-    setGeminiModel(found ? found.id : DEFAULT_SETTINGS.gemini_model);
+    setGeminiModel(src.gemini_model || DEFAULT_SETTINGS.gemini_model);
     setAiTemperature(src.ai_temperature ?? DEFAULT_SETTINGS.ai_temperature);
     setAiPersona(src.ai_persona || DEFAULT_SETTINGS.ai_persona);
     setAutoCompileDelay(src.auto_compile_delay ?? DEFAULT_SETTINGS.auto_compile_delay);
@@ -74,29 +112,51 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   };
 
   useEffect(() => {
-    if (isOpen) {
-      applyPreferencesToForm(settings);
-      setApiKeyInput('');
-      setTestResult(null);
-      setSaveSuccess(false);
-      setSaveError(null);
-      setConfirmResetOpen(false);
-      if (isFirstRun && !settings.gemini_api_key_set) {
-        setActiveTab('ai');
+    if (!isOpen) {
+      if (saveSuccessTimerRef.current) {
+        clearTimeout(saveSuccessTimerRef.current);
+        saveSuccessTimerRef.current = null;
       }
+      return;
     }
-  }, [isOpen, settings, isFirstRun]);
 
-  useEffect(() => {
-    if (!isOpen || confirmResetOpen) return;
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
+    applyPreferencesToForm(settings);
+    setApiKeyInput('');
+    setTestResult(null);
+    setSaveSuccess(false);
+    setSaveError(null);
+    setConfirmResetOpen(false);
+    setStorageOk(checkLocalStorageAvailable());
+    if (isFirstRun && !settings.gemini_api_key_set) {
+      setActiveTab('ai');
+    }
+
+    let cancelled = false;
+    setHealthLoading(true);
+    setHealthError(null);
+    api
+      .getHealth()
+      .then((res) => {
+        if (!cancelled) setHealth(res);
+      })
+      .catch((err: unknown) => {
+        if (!cancelled) {
+          setHealth(null);
+          setHealthError(err instanceof Error ? err.message : 'Unable to reach backend');
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setHealthLoading(false);
+      });
+
+    return () => {
+      cancelled = true;
+      if (saveSuccessTimerRef.current) {
+        clearTimeout(saveSuccessTimerRef.current);
+        saveSuccessTimerRef.current = null;
+      }
     };
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [isOpen, confirmResetOpen, onClose]);
-
-  if (!isOpen) return null;
+  }, [isOpen, settings, isFirstRun]);
 
   const handleTestKey = async () => {
     setIsTestingKey(true);
@@ -123,7 +183,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       const payload: Partial<AppSettings> = {
         user_name: userName.trim() || DEFAULT_SETTINGS.user_name,
         user_affiliation: userAffiliation.trim(),
-        gemini_model: geminiModel,
+        gemini_model: geminiModel.trim() || DEFAULT_SETTINGS.gemini_model,
         ai_temperature: Number(aiTemperature),
         ai_persona: aiPersona,
         auto_compile_delay: Number(autoCompileDelay),
@@ -138,7 +198,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
       await onSaveSettings(payload);
       setSaveSuccess(true);
-      setTimeout(() => {
+      if (saveSuccessTimerRef.current) clearTimeout(saveSuccessTimerRef.current);
+      saveSuccessTimerRef.current = setTimeout(() => {
+        saveSuccessTimerRef.current = null;
         setSaveSuccess(false);
         onClose();
       }, 650);
@@ -151,27 +213,98 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     }
   };
 
-  return (
-    <div className="modal-backdrop" onClick={onClose}>
-      <div
-        className="modal-card modal-settings"
-        role="dialog"
-        aria-modal="true"
-        aria-label="Settings"
-        onClick={(e) => e.stopPropagation()}
-      >
-        <div className="modal-head">
-          <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-            <div className="modal-title">Settings</div>
-            {isFirstRun && (
-              <span className="first-run-pill">First-Run Setup</span>
-            )}
-          </div>
-          <button className="icon-btn small modal-close" onClick={onClose} title="Close" type="button">
-            <IconClose size={12} />
-          </button>
-        </div>
+  const handleConfirmReset = async () => {
+    setConfirmResetOpen(false);
+    applyPreferencesToForm(DEFAULT_SETTINGS);
+    setIsSaving(true);
+    setSaveError(null);
+    try {
+      await onSaveSettings({
+        user_name: DEFAULT_SETTINGS.user_name,
+        user_affiliation: DEFAULT_SETTINGS.user_affiliation,
+        gemini_model: DEFAULT_SETTINGS.gemini_model,
+        ai_temperature: DEFAULT_SETTINGS.ai_temperature,
+        ai_persona: DEFAULT_SETTINGS.ai_persona,
+        auto_compile_delay: DEFAULT_SETTINGS.auto_compile_delay,
+        editor_font_size: DEFAULT_SETTINGS.editor_font_size,
+        editor_word_wrap: DEFAULT_SETTINGS.editor_word_wrap,
+        editor_line_numbers: DEFAULT_SETTINGS.editor_line_numbers,
+      });
+      setSaveSuccess(true);
+      if (saveSuccessTimerRef.current) clearTimeout(saveSuccessTimerRef.current);
+      saveSuccessTimerRef.current = setTimeout(() => {
+        saveSuccessTimerRef.current = null;
+        setSaveSuccess(false);
+      }, 1500);
+    } catch (err: unknown) {
+      console.error('Failed to reset settings:', err);
+      const msg = err instanceof Error ? err.message : 'Failed to reset settings on server.';
+      setSaveError(msg);
+    } finally {
+      setIsSaving(false);
+    }
+  };
 
+  const modalTitle = (
+    <span style={{ display: 'inline-flex', alignItems: 'center', gap: '8px' }}>
+      <span>Settings</span>
+      {isFirstRun && <span className="first-run-pill">First-Run Setup</span>}
+    </span>
+  );
+
+  const modalFooter = (
+    <div
+      className="modal-actions"
+      style={{
+        padding: '12px 18px',
+        borderTop: '1px solid var(--border-subtle)',
+        display: 'flex',
+        alignItems: 'center',
+        justifyContent: 'space-between',
+      }}
+    >
+      <div style={{ flex: 1, minWidth: 0, marginRight: '12px' }}>
+        {saveError && (
+          <span style={{ fontSize: '12px', color: 'var(--danger)', display: 'inline-block' }}>
+            ✕ {saveError}
+          </span>
+        )}
+      </div>
+      <div style={{ display: 'flex', gap: '8px' }}>
+        <button className="modal-btn secondary" onClick={onClose} type="button">
+          Cancel
+        </button>
+        <button
+          className={`modal-btn primary ${saveSuccess ? 'is-saved' : ''}`}
+          onClick={handleSave}
+          disabled={isSaving}
+          type="button"
+        >
+          {isSaving ? (
+            'Saving...'
+          ) : saveSuccess ? (
+            <span style={{ display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
+              <IconCheck size={12} /> Saved
+            </span>
+          ) : (
+            'Save Settings'
+          )}
+        </button>
+      </div>
+    </div>
+  );
+
+  return (
+    <>
+      <Modal
+        open={isOpen}
+        onClose={onClose}
+        title={modalTitle}
+        ariaLabel="Settings"
+        cardClassName="modal-settings"
+        rawBody
+        footer={modalFooter}
+      >
         {isFirstRun && !settings.gemini_api_key_set && !apiKeyInput && (
           <div className="settings-welcome-banner">
             <div className="settings-welcome-title">Welcome to Rsrch</div>
@@ -183,8 +316,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
         <div className="settings-shell">
           {/* Navigation Sidebar */}
-          <nav className="settings-nav" aria-label="Settings Categories">
+          <nav className="settings-nav" role="tablist" aria-label="Settings Categories" aria-orientation="vertical">
             <button
+              id="settings-tab-profile"
+              role="tab"
+              aria-selected={activeTab === 'profile'}
+              aria-controls="settings-panel-profile"
               className={`settings-nav-item ${activeTab === 'profile' ? 'active' : ''}`}
               onClick={() => setActiveTab('profile')}
               type="button"
@@ -193,6 +330,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               <span className="settings-nav-label">Profile & Identity</span>
             </button>
             <button
+              id="settings-tab-ai"
+              role="tab"
+              aria-selected={activeTab === 'ai'}
+              aria-controls="settings-panel-ai"
               className={`settings-nav-item ${activeTab === 'ai' ? 'active' : ''}`}
               onClick={() => setActiveTab('ai')}
               type="button"
@@ -204,6 +345,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               )}
             </button>
             <button
+              id="settings-tab-editor"
+              role="tab"
+              aria-selected={activeTab === 'editor'}
+              aria-controls="settings-panel-editor"
               className={`settings-nav-item ${activeTab === 'editor' ? 'active' : ''}`}
               onClick={() => setActiveTab('editor')}
               type="button"
@@ -212,6 +357,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               <span className="settings-nav-label">Editor & LaTeX</span>
             </button>
             <button
+              id="settings-tab-system"
+              role="tab"
+              aria-selected={activeTab === 'system'}
+              aria-controls="settings-panel-system"
               className={`settings-nav-item ${activeTab === 'system' ? 'active' : ''}`}
               onClick={() => setActiveTab('system')}
               type="button"
@@ -224,7 +373,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           {/* Tab Content Panel */}
           <div className="settings-content">
             {activeTab === 'profile' && (
-              <div className="settings-panel animate-fade">
+              <div
+                id="settings-panel-profile"
+                role="tabpanel"
+                aria-labelledby="settings-tab-profile"
+                className="settings-panel animate-fade"
+              >
                 <div className="settings-section-title">Researcher Profile</div>
                 <p className="settings-section-desc">
                   This identity is reflected on the top bar, notes, and informs the AI assistant of who it is collaborating with.
@@ -261,7 +415,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 </div>
 
                 <div className="settings-field">
-                  <label className="modal-label">Avatar Preview</label>
+                  <span className="modal-label">Avatar Preview</span>
                   <div style={{ display: 'flex', alignItems: 'center', gap: '12px', marginTop: '6px' }}>
                     <div className="avatar" style={{ width: '38px', height: '38px', fontSize: '16px' }}>
                       {(userName.trim()[0] || 'R').toUpperCase()}
@@ -291,7 +445,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             )}
 
             {activeTab === 'ai' && (
-              <div className="settings-panel animate-fade">
+              <div
+                id="settings-panel-ai"
+                role="tabpanel"
+                aria-labelledby="settings-tab-ai"
+                className="settings-panel animate-fade"
+              >
                 <div className="settings-section-title">Google Gemini AI Configuration</div>
                 <p className="settings-section-desc">
                   Rsrch uses Google Gemini to read papers, derive equations, and synthesize notes.
@@ -335,6 +494,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         className="icon-btn-text"
                         onClick={() => setShowApiKey(!showApiKey)}
                         title={showApiKey ? 'Hide key' : 'Show key'}
+                        aria-label={showApiKey ? 'Hide API key' : 'Show API key'}
                       >
                         {showApiKey ? <IconEyeOff size={14} /> : <IconEye size={14} />}
                       </button>
@@ -365,11 +525,11 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
                 <div className="settings-field">
                   <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '6px' }}>
-                    <label className="modal-label" style={{ margin: 0 }}>Model Selection</label>
+                    <span id="settingsModelLabel" className="modal-label" style={{ margin: 0 }}>Model Selection</span>
                     <span style={{ fontSize: '11px', color: 'var(--success)', fontWeight: 600 }}>Free Tier Supported</span>
                   </div>
-                  <div className="model-radio-list">
-                    {GEMINI_MODELS.map((m) => (
+                  <div className="model-radio-list" role="radiogroup" aria-labelledby="settingsModelLabel">
+                    {modelOptions.map((m) => (
                       <label
                         key={m.id}
                         className={`model-card-option ${geminiModel === m.id ? 'selected' : ''}`}
@@ -387,6 +547,22 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         </div>
                       </label>
                     ))}
+                  </div>
+                  <div style={{ marginTop: '8px' }}>
+                    <label className="modal-label" htmlFor="settingsCustomModel" style={{ fontSize: '11.5px', marginBottom: '4px' }}>
+                      Or enter custom model ID
+                    </label>
+                    <input
+                      id="settingsCustomModel"
+                      className="modal-input"
+                      value={isPresetModel ? '' : geminiModel}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        setGeminiModel(val || DEFAULT_SETTINGS.gemini_model);
+                      }}
+                      placeholder="e.g. gemini-2.5-pro"
+                      maxLength={100}
+                    />
                   </div>
                 </div>
 
@@ -430,7 +606,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             )}
 
             {activeTab === 'editor' && (
-              <div className="settings-panel animate-fade">
+              <div
+                id="settings-panel-editor"
+                role="tabpanel"
+                aria-labelledby="settings-tab-editor"
+                className="settings-panel animate-fade"
+              >
                 <div className="settings-section-title">Editor & LaTeX Preferences</div>
                 <p className="settings-section-desc">
                   Customize LaTeX compilation behavior, typography, and editor layout.
@@ -457,15 +638,16 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 </div>
 
                 <div className="settings-field">
-                  <label className="modal-label" htmlFor="settingsFontSize">
+                  <span id="settingsFontSizeLabel" className="modal-label">
                     Editor Font Size: {editorFontSize}px
-                  </label>
-                  <div className="font-size-picker">
+                  </span>
+                  <div className="font-size-picker" role="group" aria-labelledby="settingsFontSizeLabel">
                     {[12, 13, 14, 15, 16].map((size) => (
                       <button
                         key={size}
                         type="button"
                         className={`size-btn ${editorFontSize === size ? 'active' : ''}`}
+                        aria-pressed={editorFontSize === size}
                         onClick={() => setEditorFontSize(size)}
                       >
                         {size}px
@@ -476,7 +658,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 </div>
 
                 <div className="settings-field">
-                  <label className="modal-label">Editor Features</label>
+                  <span className="modal-label">Editor Features</span>
                   <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', marginTop: '4px' }}>
                     <label className="settings-toggle-label">
                       <input
@@ -501,7 +683,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             )}
 
             {activeTab === 'system' && (
-              <div className="settings-panel animate-fade">
+              <div
+                id="settings-panel-system"
+                role="tabpanel"
+                aria-labelledby="settings-tab-system"
+                className="settings-panel animate-fade"
+              >
                 <div className="settings-section-title">About Rsrch</div>
                 <p className="settings-section-desc">
                   Local-first AI research and document workspace.
@@ -509,30 +696,67 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
                 <div className="system-info-card">
                   <div className="system-info-row">
-                    <span className="system-info-label">Application</span>
-                    <span className="system-info-val">Rsrch Studio v1.0.0</span>
+                    <span className="system-info-label">Backend Version</span>
+                    <span className="system-info-val">
+                      {healthLoading
+                        ? 'Checking...'
+                        : health
+                          ? `Rsrch v${health.version}`
+                          : healthError
+                            ? 'Unavailable'
+                            : 'Unknown'}
+                    </span>
                   </div>
                   <div className="system-info-row">
-                    <span className="system-info-label">LaTeX Compiler</span>
-                    <span className="system-info-val">Tectonic Headless Engine</span>
+                    <span className="system-info-label">LaTeX Compiler (Tectonic)</span>
+                    <span className="system-info-val">
+                      {healthLoading
+                        ? 'Checking...'
+                        : health
+                          ? health.tectonic_available
+                            ? 'Available'
+                            : 'Not installed'
+                          : 'Unavailable'}
+                    </span>
+                  </div>
+                  <div className="system-info-row">
+                    <span className="system-info-label">Database</span>
+                    <span className="system-info-val">
+                      {healthLoading
+                        ? 'Checking...'
+                        : health
+                          ? health.db_ok
+                            ? 'Connected'
+                            : 'Error'
+                          : 'Unavailable'}
+                    </span>
                   </div>
                   <div className="system-info-row">
                     <span className="system-info-label">PDF Viewer Engine</span>
                     <span className="system-info-val">EmbedPDF (PDFium WASM)</span>
                   </div>
                   <div className="system-info-row">
-                    <span className="system-info-label">Local Storage State</span>
-                    <span className="system-info-val">Active (Auto-synced)</span>
+                    <span className="system-info-label">Local Storage</span>
+                    <span className="system-info-val">
+                      {storageOk ? 'Available' : 'Unavailable (blocked)'}
+                    </span>
                   </div>
                 </div>
 
+                {healthError && (
+                  <div className="key-test-feedback error" style={{ marginTop: '8px' }}>
+                    ✕ Backend health check failed: {healthError}
+                  </div>
+                )}
+
                 <div className="settings-field" style={{ marginTop: '20px' }}>
-                  <label className="modal-label">Data & Reset</label>
+                  <span className="modal-label">Data & Reset</span>
                   <div style={{ display: 'flex', gap: '10px' }}>
                     <button
                       type="button"
                       className="modal-btn secondary"
                       onClick={() => setConfirmResetOpen(true)}
+                      disabled={isSaving}
                     >
                       Restore Default Preferences
                     </button>
@@ -542,49 +766,16 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             )}
           </div>
         </div>
+      </Modal>
 
-        <ConfirmModal
-          open={confirmResetOpen}
-          title="Restore Default Preferences"
-          message="Reset preferences to defaults? Workspaces and documents will not be affected."
-          confirmLabel="Restore Defaults"
-          onCancel={() => setConfirmResetOpen(false)}
-          onConfirm={() => {
-            applyPreferencesToForm(DEFAULT_SETTINGS);
-            setConfirmResetOpen(false);
-          }}
-        />
-
-        {/* Modal Actions */}
-        <div className="modal-actions" style={{ padding: '12px 18px', borderTop: '1px solid var(--border-subtle)', display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-          <div style={{ flex: 1, minWidth: 0, marginRight: '12px' }}>
-            {saveError && (
-              <span style={{ fontSize: '12px', color: 'var(--danger)', display: 'inline-block' }}>
-                ✕ {saveError}
-              </span>
-            )}
-          </div>
-          <div style={{ display: 'flex', gap: '8px' }}>
-            <button className="modal-btn secondary" onClick={onClose} type="button">
-              Cancel
-            </button>
-            <button
-              className={`modal-btn primary ${saveSuccess ? 'is-saved' : ''}`}
-              onClick={handleSave}
-              disabled={isSaving}
-              type="button"
-            >
-              {isSaving ? 'Saving...' : saveSuccess ? (
-                <span style={{ display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
-                  <IconCheck size={12} /> Saved
-                </span>
-              ) : (
-                'Save Settings'
-              )}
-            </button>
-          </div>
-        </div>
-      </div>
-    </div>
+      <ConfirmModal
+        open={confirmResetOpen}
+        title="Restore Default Preferences"
+        message="Reset preferences to defaults and save immediately? Workspaces, documents, and your API key will not be affected."
+        confirmLabel="Restore Defaults"
+        onCancel={() => setConfirmResetOpen(false)}
+        onConfirm={() => void handleConfirmReset()}
+      />
+    </>
   );
 };

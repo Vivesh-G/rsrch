@@ -19,36 +19,80 @@ class BuildResult(BaseModel):
     diagnostics: list[Diagnostic]
 
 # Global semaphore for compilation to throttle CPU usage
-compile_semaphore = asyncio.Semaphore(2)
+compile_semaphore = asyncio.Semaphore(settings.compile_concurrency)
 
 
-def get_build_key(source_content: str, entrypoint: str) -> str:
+def _assets_fingerprint(assets_dir: Path | None) -> str:
+    if not assets_dir or not assets_dir.is_dir():
+        return ""
     hasher = hashlib.sha256()
-    hasher.update(entrypoint.encode("utf-8"))
-    hasher.update(source_content.encode("utf-8"))
+    try:
+        files = sorted(
+            (p for p in assets_dir.rglob("*") if p.is_file()),
+            key=lambda p: p.relative_to(assets_dir).as_posix(),
+        )
+        for p in files:
+            try:
+                st = p.stat()
+                rel = p.relative_to(assets_dir).as_posix()
+                hasher.update(f"{rel}:{st.st_size}:{st.st_mtime_ns}\n".encode("utf-8"))
+            except OSError:
+                continue
+    except OSError:
+        return ""
     return hasher.hexdigest()
 
 
-def get_build_artifact(doc_id: str, suffix: str, source_content: str = "") -> Path | None:
+def get_build_key(
+    source_content: str,
+    entrypoint: str,
+    assets_dir: Path | None = None,
+) -> str:
+    hasher = hashlib.sha256()
+    hasher.update(entrypoint.encode("utf-8"))
+    hasher.update(source_content.encode("utf-8"))
+    fp = _assets_fingerprint(assets_dir)
+    if fp:
+        hasher.update(b"\x00assets:")
+        hasher.update(fp.encode("ascii"))
+    return hasher.hexdigest()
+
+
+def get_build_artifact(
+    doc_id: str,
+    suffix: str,
+    source_content: str = "",
+    workspace_id: str | None = None,
+    exact_only: bool = False,
+) -> Path | None:
     """Resolve a compiled artifact (`suffix` like '.pdf' or '.synctex.gz') from cache, falling back to latest."""
     root = settings.latex_builds_dir
     if not root.is_dir():
         return None
     filename = f"{doc_id}{suffix}"
     if source_content:
-        exact = root / get_build_key(source_content, f"{doc_id}.tex") / filename
+        assets_dir = settings.workspace_assets_dir(workspace_id) if workspace_id else None
+        exact = root / get_build_key(source_content, f"{doc_id}.tex", assets_dir=assets_dir) / filename
         if exact.is_file():
             return exact
+        if exact_only:
+            return None
+    if exact_only:
+        return None
     matches = [p for p in root.glob(f"*/{filename}") if p.is_file()]
     return max(matches, key=lambda p: p.stat().st_mtime) if matches else None
 
 
-def _touch(path: Path) -> None:
+def _touch(path: Path, pdf_path: Path | None = None) -> None:
     """Mark a cache hit as recently used so LRU keeps hot builds."""
-    try:
-        os.utime(path, None)
-    except OSError:
-        pass
+    for target in (path, pdf_path):
+        if target is None:
+            continue
+        try:
+            if target.exists():
+                os.utime(target, None)
+        except OSError:
+            pass
 
 
 def _measure_dir_size(d: Path) -> int:
@@ -80,21 +124,27 @@ def _prune_doc_builds(root: Path, keep_doc_id: str, keep_key: str | None, stats:
             _rmtree_tracked(pdf.parent, stats)
 
 
-def _prune_global_builds(root: Path, stats: dict) -> None:
+def _prune_global_builds(root: Path, stats: dict, keep_key: str | None = None) -> None:
+    keep_dir = (root / keep_key) if keep_key else None
     all_dirs = sorted(
-        [d for d in root.iterdir() if d.is_dir()],
+        [d for d in root.iterdir() if d.is_dir() and not d.name.startswith(".tmp_")],
         key=lambda d: d.stat().st_mtime if d.exists() else 0,
     )
-    while len(all_dirs) > settings.latex_max_total_builds:
-        _rmtree_tracked(all_dirs.pop(0), stats)
+    evictable = [d for d in all_dirs if d != keep_dir]
+    total_count = len(all_dirs)
+    while total_count > settings.latex_max_total_builds and evictable:
+        victim = evictable.pop(0)
+        _rmtree_tracked(victim, stats)
+        total_count -= 1
 
     max_bytes = settings.latex_max_total_bytes
     if max_bytes > 0:
-        total = sum(_measure_dir_size(d) for d in all_dirs if d.exists())
-        for d in all_dirs:
+        remaining = [d for d in all_dirs if d.exists()]
+        total = sum(_measure_dir_size(d) for d in remaining)
+        for d in remaining:
             if total <= max_bytes:
                 break
-            if not d.exists():
+            if d == keep_dir or not d.exists():
                 continue
             total -= _measure_dir_size(d)
             _rmtree_tracked(d, stats)
@@ -109,7 +159,7 @@ def _prune_builds(keep_doc_id: str | None = None, keep_key: str | None = None) -
             return stats
         if keep_doc_id:
             _prune_doc_builds(root, keep_doc_id, keep_key, stats)
-        _prune_global_builds(root, stats)
+        _prune_global_builds(root, stats, keep_key=keep_key)
     except OSError:
         pass
     return stats
@@ -156,7 +206,7 @@ def _cached_result(
     builds_dir: Path, pdf_path: Path, log_path: Path, build_key: str, start_time: float
 ) -> BuildResult | None:
     if builds_dir.exists() and pdf_path.exists():
-        _touch(builds_dir)
+        _touch(builds_dir, pdf_path)
         diagnostics = []
         if log_path.exists():
             diagnostics = parse_diagnostics(
@@ -171,11 +221,62 @@ def _cached_result(
         )
     return None
 
+
+def _prepare_temp_dir(
+    temp_dir: Path, entrypoint: str, source_content: str, assets_dir: Path | None
+) -> None:
+    temp_dir.mkdir(parents=True, exist_ok=True)
+    # Copy workspace assets BEFORE writing entrypoint so an asset named
+    # `{doc_id}.tex` cannot overwrite the document source.
+    if assets_dir and assets_dir.exists():
+        shutil.copytree(assets_dir, temp_dir, dirs_exist_ok=True)
+    (temp_dir / entrypoint).write_text(source_content, encoding="utf-8")
+
+
+def _publish_build_artifacts(
+    temp_dir: Path,
+    builds_dir: Path,
+    entrypoint: str,
+    doc_id: str,
+    build_key: str,
+) -> None:
+    """Stage artifacts in a sibling temp dir and atomically publish into `builds_dir`."""
+    builds_root = builds_dir.parent
+    builds_root.mkdir(parents=True, exist_ok=True)
+    staging_dir = builds_root / f".tmp_{build_key[:12]}_{_uuid.uuid4().hex[:8]}"
+    staging_dir.mkdir(parents=True, exist_ok=True)
+    try:
+        stem = Path(entrypoint)
+        for suffix in (".pdf", ".log", ".synctex.gz"):
+            name = stem.with_suffix(suffix).name
+            src = temp_dir / name
+            if src.exists():
+                shutil.copy2(src, staging_dir / name)
+
+        if not builds_dir.exists():
+            try:
+                staging_dir.rename(builds_dir)
+                staging_dir = None  # published
+            except OSError:
+                # Another concurrent compile published first; fall back to touching it.
+                pass
+
+        if builds_dir.exists():
+            _touch(builds_dir, builds_dir / f"{doc_id}.pdf")
+    finally:
+        if staging_dir is not None and staging_dir.exists():
+            shutil.rmtree(staging_dir, ignore_errors=True)
+
+    _prune_builds(keep_doc_id=doc_id, keep_key=build_key)
+    _prune_temp_orphans()
+
+
 async def run_compile(doc_id: str, source_content: str, workspace_id: str | None = None) -> BuildResult:
     start_time = time.monotonic()
 
     entrypoint = f"{doc_id}.tex"
-    build_key = get_build_key(source_content, entrypoint)
+    assets_dir = settings.workspace_assets_dir(workspace_id) if workspace_id else None
+    build_key = await asyncio.to_thread(get_build_key, source_content, entrypoint, assets_dir)
 
     temp_dir = settings.latex_temp_dir / f"{doc_id}_{build_key[:12]}_{_uuid.uuid4().hex[:8]}"
     builds_dir = settings.latex_builds_dir / build_key
@@ -183,12 +284,10 @@ async def run_compile(doc_id: str, source_content: str, workspace_id: str | None
     pdf_path = builds_dir / f"{doc_id}.pdf"
     log_path = builds_dir / f"{doc_id}.log"
 
-    cached = _cached_result(builds_dir, pdf_path, log_path, build_key, start_time)
-    if cached:
-        return cached
-
     async with compile_semaphore:
-        cached = _cached_result(builds_dir, pdf_path, log_path, build_key, start_time)
+        cached = await asyncio.to_thread(
+            _cached_result, builds_dir, pdf_path, log_path, build_key, start_time
+        )
         if cached:
             return cached
 
@@ -202,68 +301,61 @@ async def run_compile(doc_id: str, source_content: str, workspace_id: str | None
                 diagnostics=[Diagnostic(severity="error", message="Tectonic compiler not found. Please run 'uv pip install tecto' or 'pip install tecto' in your backend environment.")]
             )
 
-        temp_dir.mkdir(parents=True, exist_ok=True)
-        (temp_dir / entrypoint).write_text(source_content, encoding="utf-8")
-        if workspace_id:
-            assets_dir = settings.workspace_assets_dir(workspace_id)
-            if assets_dir.exists():
-                shutil.copytree(assets_dir, temp_dir, dirs_exist_ok=True)
-
-        process = await asyncio.create_subprocess_exec(
-            tectonic_bin, "--outdir", str(temp_dir), "--keep-logs", "--synctex", entrypoint,
-            cwd=str(temp_dir),
-            stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.PIPE
-        )
-
         try:
-            _stdout, stderr = await asyncio.wait_for(process.communicate(), timeout=45.0)
-        except asyncio.TimeoutError:
+            await asyncio.to_thread(
+                _prepare_temp_dir, temp_dir, entrypoint, source_content, assets_dir
+            )
+
+            process = await asyncio.create_subprocess_exec(
+                tectonic_bin, "--outdir", str(temp_dir), "--keep-logs", "--synctex", entrypoint,
+                cwd=str(temp_dir),
+                stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.PIPE
+            )
+
             try:
-                process.kill()
-            except OSError:
-                pass
-            shutil.rmtree(temp_dir, ignore_errors=True)
+                _stdout, stderr = await asyncio.wait_for(
+                    process.communicate(), timeout=settings.compile_timeout_s
+                )
+            except asyncio.TimeoutError:
+                try:
+                    process.kill()
+                except OSError:
+                    pass
+                try:
+                    await process.wait()
+                except OSError:
+                    pass
+                return BuildResult(
+                    build_id=build_key,
+                    cached=False,
+                    status="timeout",
+                    duration_ms=int((time.monotonic() - start_time) * 1000),
+                    diagnostics=[Diagnostic(severity="error", message="Compilation timed out.")]
+                )
+
+            temp_log = temp_dir / Path(entrypoint).with_suffix(".log").name
+            log_content = ""
+            if await asyncio.to_thread(temp_log.exists):
+                log_content = await asyncio.to_thread(
+                    temp_log.read_text, encoding="utf-8", errors="replace"
+                )
+
+            diagnostics = parse_diagnostics(stderr.decode(errors="replace"), log_content)
+            status = "success" if process.returncode == 0 else "error"
+
+            # If success, atomically publish artifacts to permanent cache
+            if status == "success":
+                await asyncio.to_thread(
+                    _publish_build_artifacts, temp_dir, builds_dir, entrypoint, doc_id, build_key
+                )
+
             return BuildResult(
                 build_id=build_key,
                 cached=False,
-                status="timeout",
+                status=status,
                 duration_ms=int((time.monotonic() - start_time) * 1000),
-                diagnostics=[Diagnostic(severity="error", message="Compilation timed out.")]
+                diagnostics=diagnostics
             )
-            
-        temp_log = temp_dir / Path(entrypoint).with_suffix(".log").name
-        log_content = ""
-        if temp_log.exists():
-            log_content = temp_log.read_text(encoding="utf-8", errors="replace")
-            
-        diagnostics = parse_diagnostics(stderr.decode(errors="replace"), log_content)
-        status = "success" if process.returncode == 0 else "error"
-        
-        # If success, move to permanent cache
-        if status == "success":
-            builds_dir.mkdir(parents=True, exist_ok=True)
-            temp_pdf = temp_dir / Path(entrypoint).with_suffix(".pdf").name
-            if temp_pdf.exists():
-                shutil.copy(temp_pdf, pdf_path)
-            if temp_log.exists():
-                shutil.copy(temp_log, log_path)
-            temp_synctex = temp_dir / Path(entrypoint).with_suffix(".synctex.gz").name
-            if temp_synctex.exists():
-                shutil.copy(temp_synctex, builds_dir / Path(entrypoint).with_suffix(".synctex.gz").name)
-            
-            # Evict stale snapshots (bounded cache). Runs after the copy so
-            # the just-built dir is always retained; never fails the build.
-            _touch(builds_dir)
-            _prune_builds(keep_doc_id=doc_id, keep_key=build_key)
-            _prune_temp_orphans()
-                
-        shutil.rmtree(temp_dir, ignore_errors=True)
-        
-        return BuildResult(
-            build_id=build_key,
-            cached=False,
-            status=status,
-            duration_ms=int((time.monotonic() - start_time) * 1000),
-            diagnostics=diagnostics
-        )
+        finally:
+            await asyncio.to_thread(shutil.rmtree, temp_dir, True)

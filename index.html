@@ -10,23 +10,19 @@
     <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none'><rect width='24' height='24' rx='6' fill='%230B0B0B'/><text x='12' y='17' font-family='Inter, sans-serif' font-size='14' font-weight='700' fill='%23F5F5F5' text-anchor='middle'>R</text></svg>" />
     <meta name="color-scheme" content="light dark" />
     <script>
-      // Apply persisted theme before first paint (no flash). Defaults to
-      // OS preference via meta color-scheme; stored value wins.
+      // Apply persisted theme on <html> immediately before first paint (no flash).
       try {
-        var t = localStorage.getItem('rsrch-theme');
+        var t = localStorage.getItem('rsrch-theme') || localStorage.getItem('rschr-theme');
+        var isDark = t === 'dark' || (!t && !window.matchMedia('(prefers-color-scheme: light)').matches);
+        document.documentElement.setAttribute('data-theme', isDark ? 'dark' : 'light');
         var meta = document.querySelector('meta[name="color-scheme"]');
         if (meta) {
           meta.content = t === 'light' || t === 'dark' ? t : 'light dark';
         }
-        if (t === 'light' || (!t && window.matchMedia('(prefers-color-scheme: light)').matches)) {
-          document.addEventListener('DOMContentLoaded', function () {
-            document.body.classList.remove('dark');
-          });
-        }
       } catch (e) {}
     </script>
   </head>
-  <body class="dark">
+  <body>
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>

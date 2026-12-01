@@ -4,6 +4,7 @@ import { MIN_PANEL_WIDTH, type PanelId } from '../config/defaults';
 export function useGlobalResize() {
   const resizeRafRef = useRef<number>(0);
   const resizeCleanupRef = useRef<(() => void) | null>(null);
+  const latestClientXRef = useRef<number>(0);
 
   useEffect(() => {
     return () => {
@@ -24,10 +25,11 @@ export function useGlobalResize() {
     document.body.style.userSelect = 'none';
 
     const scheduleMove = (clientX: number) => {
+      latestClientXRef.current = clientX;
       if (resizeRafRef.current) return;
       resizeRafRef.current = requestAnimationFrame(() => {
         resizeRafRef.current = 0;
-        onFrameMove(clientX);
+        onFrameMove(latestClientXRef.current);
       });
     };
 
@@ -51,6 +53,8 @@ export function useGlobalResize() {
       window.removeEventListener('mouseup', cleanup);
       window.removeEventListener('touchmove', onTouchMove);
       window.removeEventListener('touchend', cleanup);
+      window.removeEventListener('touchcancel', cleanup);
+      window.removeEventListener('blur', cleanup);
       window.removeEventListener('keydown', onKeyCancel);
       if (resizeCleanupRef.current === cleanup) resizeCleanupRef.current = null;
     };
@@ -61,6 +65,8 @@ export function useGlobalResize() {
     window.addEventListener('mouseup', cleanup);
     window.addEventListener('touchmove', onTouchMove, { passive: false });
     window.addEventListener('touchend', cleanup);
+    window.addEventListener('touchcancel', cleanup);
+    window.addEventListener('blur', cleanup);
     window.addEventListener('keydown', onKeyCancel);
   }, []);
 
@@ -94,15 +100,28 @@ export function useGlobalResize() {
       const startLeftW = leftEl.getBoundingClientRect().width;
       const startRightW = rightEl.getBoundingClientRect().width;
       const totalW = startLeftW + startRightW;
-      if (totalW <= 0) return;
+      if (totalW < MIN_PANEL_WIDTH * 2) return;
+
+      const computeMinWidths = () => {
+        const screen30Percent = window.innerWidth * 0.3;
+        const minLeftW =
+          leftId === 'viewer'
+            ? Math.max(MIN_PANEL_WIDTH, Math.min(screen30Percent, totalW - MIN_PANEL_WIDTH))
+            : MIN_PANEL_WIDTH;
+        const minRightW =
+          rightId === 'viewer'
+            ? Math.max(MIN_PANEL_WIDTH, Math.min(screen30Percent, totalW - MIN_PANEL_WIDTH))
+            : MIN_PANEL_WIDTH;
+        return { minLeftW, minRightW };
+      };
+
+      const initialMins = computeMinWidths();
+      if (totalW < initialMins.minLeftW + initialMins.minRightW) return;
 
       startDragLoop((nextX) => {
         const delta = nextX - clientX;
-        const screen30Percent = window.innerWidth * 0.3;
-        const minLeftW =
-          leftId === 'viewer' ? Math.min(screen30Percent, totalW - MIN_PANEL_WIDTH) : MIN_PANEL_WIDTH;
-        const minRightW =
-          rightId === 'viewer' ? Math.min(screen30Percent, totalW - MIN_PANEL_WIDTH) : MIN_PANEL_WIDTH;
+        const { minLeftW, minRightW } = computeMinWidths();
+        if (totalW < minLeftW + minRightW) return;
 
         const newLeftW = Math.max(minLeftW, Math.min(totalW - minRightW, startLeftW + delta));
         const newRightW = totalW - newLeftW;
@@ -122,4 +141,3 @@ export function useGlobalResize() {
 
   return { startSidebarResize, startPairResize };
 }
-

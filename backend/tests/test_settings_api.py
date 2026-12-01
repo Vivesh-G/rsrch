@@ -19,7 +19,7 @@ async def async_client(tmp_path, monkeypatch):
         dataclasses.replace(
             ai_config.app_settings,
             gemini_api_key="",
-            gemini_model="gemini-3.5-flash-lite",
+            gemini_model="gemini-2.5-flash-lite",
         ),
     )
     await database.init_db()
@@ -33,7 +33,7 @@ async def test_get_settings_defaults(async_client):
     assert res.status_code == 200
     data = res.json()
     assert data["user_name"] == "Researcher"
-    assert data["gemini_model"] == "gemini-3.5-flash-lite"
+    assert data["gemini_model"] == "gemini-2.5-flash-lite"
     assert data["gemini_api_key_set"] is False
     assert data["gemini_api_key_masked"] == ""
 
@@ -80,3 +80,8 @@ async def test_test_key_endpoint_validation_empty_key(async_client):
     data = res.json()
     assert data["valid"] is False
     assert data["error"] == "No API key provided or configured"
+
+
+async def test_update_settings_rejects_invalid_persona(async_client):
+    res = await async_client.put("/api/settings", json={"ai_persona": "pirate"})
+    assert res.status_code == 422

@@ -1,9 +1,12 @@
+import asyncio
 import json
 import logging
 import os
 import re
+import shutil
 import time
 import uuid
+from pathlib import Path
 from typing import Iterable, List, Optional, Dict, Any
 from contextlib import asynccontextmanager
 import aiosqlite
@@ -33,12 +36,8 @@ async def get_db():
     async with aiosqlite.connect(DB_PATH, timeout=30) as db:
         db.row_factory = aiosqlite.Row
         await db.execute("PRAGMA foreign_keys = ON;")
-        # WAL + busy timeout: the frontend autosaves notes (debounced PUTs)
-        # while chat/uploads write concurrently — without this SQLite throws
-        # "database is locked" under overlapping writes.
         try:
-            await db.execute("PRAGMA journal_mode = WAL;")
-            await db.execute("PRAGMA busy_timeout = 30000;")
+            await db.execute("PRAGMA busy_timeout = 5000;")
         except aiosqlite.Error:
             pass
         yield db
@@ -47,6 +46,12 @@ async def get_db():
 async def init_db():
     os.makedirs(os.path.dirname(DB_PATH) or ".", exist_ok=True)
     async with get_db() as db:
+        # WAL mode is persistent on the database file; set once at init rather
+        # than on every connection open.
+        try:
+            await db.execute("PRAGMA journal_mode = WAL;")
+        except aiosqlite.Error:
+            pass
         await db.execute("""
             CREATE TABLE IF NOT EXISTS workspaces (
                 id TEXT PRIMARY KEY,
@@ -85,6 +90,11 @@ async def init_db():
 
         try:
             await db.execute("ALTER TABLE documents ADD COLUMN doc_type TEXT DEFAULT 'pdf'")
+        except aiosqlite.OperationalError:
+            pass
+
+        try:
+            await db.execute("ALTER TABLE documents ADD COLUMN chunks_indexed INTEGER DEFAULT 0")
         except aiosqlite.OperationalError:
             pass
 
@@ -162,6 +172,9 @@ async def init_db():
         await db.execute(
             "CREATE INDEX IF NOT EXISTS idx_documents_name ON documents(name)"
         )
+        await db.execute(
+            "CREATE INDEX IF NOT EXISTS idx_document_chunks_doc_id ON document_chunks(document_id)"
+        )
         await _ensure_chat_schema(db)
         await db.commit()
 
@@ -230,6 +243,42 @@ async def create_workspace(ws_id: str, name: str) -> Dict[str, Any]:
     return {"id": ws_id, "name": name, "expanded": True, "created_at": now, "docs": []}
 
 
+def _cleanup_files_sync(
+    file_paths: List[str],
+    doc_ids: List[str],
+    ws_assets_dir: Optional[Path] = None,
+) -> None:
+    """Remove deleted documents' files, compiled LaTeX artifacts, and workspace assets."""
+    for fp in file_paths:
+        if fp and os.path.exists(fp):
+            try:
+                os.remove(fp)
+            except OSError:
+                pass
+
+    builds_root = settings.latex_builds_dir
+    if doc_ids and builds_root.is_dir():
+        for doc_id in doc_ids:
+            for artifact in builds_root.glob(f"*/{doc_id}.*"):
+                try:
+                    if artifact.is_file():
+                        artifact.unlink(missing_ok=True)
+                    parent = artifact.parent
+                    if parent != builds_root and parent.is_dir() and not any(parent.iterdir()):
+                        parent.rmdir()
+                except OSError:
+                    pass
+
+    if ws_assets_dir and ws_assets_dir.exists():
+        shutil.rmtree(ws_assets_dir, ignore_errors=True)
+        try:
+            ws_parent = ws_assets_dir.parent
+            if ws_parent.is_dir() and not any(ws_parent.iterdir()):
+                ws_parent.rmdir()
+        except OSError:
+            pass
+
+
 async def update_workspace(ws_id: str, name: Optional[str] = None, expanded: Optional[bool] = None) -> Optional[Dict[str, Any]]:
     async with get_db() as db:
         updates = []
@@ -240,34 +289,46 @@ async def update_workspace(ws_id: str, name: Optional[str] = None, expanded: Opt
         if expanded is not None:
             updates.append("expanded = ?")
             params.append(1 if expanded else 0)
-        if not updates:
-            return None
-        params.append(ws_id)
-        await db.execute(f"UPDATE workspaces SET {', '.join(updates)} WHERE id = ?", params)
-        await db.commit()
-        
+        if updates:
+            params.append(ws_id)
+            await db.execute(f"UPDATE workspaces SET {', '.join(updates)} WHERE id = ?", params)
+            await db.commit()
+
         cursor = await db.execute("SELECT * FROM workspaces WHERE id = ?", (ws_id,))
         row = await cursor.fetchone()
-        if row:
-            res = dict(row)
-            res["expanded"] = bool(res["expanded"])
-            return res
-        return None
+        if not row:
+            return None
+        res = dict(row)
+        res["expanded"] = bool(res["expanded"])
+        doc_cursor = await db.execute(
+            "SELECT * FROM documents WHERE workspace_id = ? ORDER BY added_at ASC",
+            (ws_id,),
+        )
+        res["docs"] = [_doc_row_to_doc(d) for d in await doc_cursor.fetchall()]
+        return res
 
 
 async def delete_workspace(ws_id: str) -> bool:
+    file_paths: List[str] = []
+    doc_ids: List[str] = []
     async with get_db() as db:
-        cursor = await db.execute("SELECT file_path FROM documents WHERE workspace_id = ?", (ws_id,))
+        cursor = await db.execute("SELECT id, file_path FROM documents WHERE workspace_id = ?", (ws_id,))
         rows = await cursor.fetchall()
         for r in rows:
-            if r["file_path"] and os.path.exists(r["file_path"]):
-                try:
-                    os.remove(r["file_path"])
-                except OSError:
-                    pass
+            doc_ids.append(r["id"])
+            if r["file_path"]:
+                file_paths.append(r["file_path"])
         cursor = await db.execute("DELETE FROM workspaces WHERE id = ?", (ws_id,))
         await db.commit()
-        return (cursor.rowcount or 0) > 0
+        deleted = (cursor.rowcount or 0) > 0
+    if deleted:
+        await asyncio.to_thread(
+            _cleanup_files_sync,
+            file_paths,
+            doc_ids,
+            settings.workspace_assets_dir(ws_id),
+        )
+    return deleted
 
 
 def _starter_note(title: str, doc_type: str = "pdf") -> str:
@@ -376,17 +437,18 @@ async def update_document(
 
 
 async def delete_document(doc_id: str) -> bool:
+    file_paths: List[str] = []
     async with get_db() as db:
         cursor = await db.execute("SELECT file_path FROM documents WHERE id = ?", (doc_id,))
         row = await cursor.fetchone()
-        if row and row["file_path"] and os.path.exists(row["file_path"]):
-            try:
-                os.remove(row["file_path"])
-            except OSError:
-                pass
+        if row and row["file_path"]:
+            file_paths.append(row["file_path"])
         cursor = await db.execute("DELETE FROM documents WHERE id = ?", (doc_id,))
         await db.commit()
-        return (cursor.rowcount or 0) > 0
+        deleted = (cursor.rowcount or 0) > 0
+    if deleted:
+        await asyncio.to_thread(_cleanup_files_sync, file_paths, [doc_id], None)
+    return deleted
 
 
 async def get_note(doc_id: str) -> Dict[str, Any]:
@@ -425,7 +487,11 @@ async def save_note(doc_id: str, content: str) -> Dict[str, Any]:
 
 
 async def search_all(query: str) -> List[Dict[str, Any]]:
-    q = f"%{query.strip().lower()}%"
+    norm = query.strip().lower()
+    if not norm:
+        return []
+    escaped = norm.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+    q = f"%{escaped}%"
     results = []
     async with get_db() as db:
         cursor = await db.execute("""
@@ -434,24 +500,24 @@ async def search_all(query: str) -> List[Dict[str, Any]]:
             FROM documents d
             JOIN workspaces w ON d.workspace_id = w.id
             LEFT JOIN notes n ON d.id = n.document_id
-            WHERE LOWER(d.name) LIKE ? 
-               OR LOWER(d.note_title) LIKE ? 
-               OR LOWER(d.tag) LIKE ? 
-               OR LOWER(n.content) LIKE ?
+            WHERE LOWER(d.name) LIKE ? ESCAPE '\\'
+               OR LOWER(d.note_title) LIKE ? ESCAPE '\\'
+               OR LOWER(d.tag) LIKE ? ESCAPE '\\'
+               OR LOWER(n.content) LIKE ? ESCAPE '\\'
         """, (q, q, q, q))
         rows = await cursor.fetchall()
         for r in rows:
             match_type = "name"
             snippet = None
-            if query.lower() in (r["note_title"] or "").lower():
+            if norm in (r["note_title"] or "").lower():
                 match_type = "title"
-            elif query.lower() in (r["tag"] or "").lower():
+            elif norm in (r["tag"] or "").lower():
                 match_type = "tag"
-            elif r["note_content"] and query.lower() in r["note_content"].lower():
+            elif r["note_content"] and norm in r["note_content"].lower():
                 match_type = "note"
-                idx = r["note_content"].lower().find(query.lower())
+                idx = r["note_content"].lower().find(norm)
                 start = max(0, idx - 30)
-                end = min(len(r["note_content"]), idx + len(query) + 30)
+                end = min(len(r["note_content"]), idx + len(norm) + 30)
                 snippet = "..." + r["note_content"][start:end].replace("\n", " ") + "..."
 
             results.append({
@@ -480,6 +546,7 @@ async def _ensure_chat_schema(db) -> None:
     # (No FK on document_id anymore — chats deliberately outlive documents.)
     if "chat_id" not in info or info["document_id"]["notnull"]:
         has_chat_id = "chat_id" in info
+        has_cited_pages = "cited_pages" in info
         await db.execute("""
             CREATE TABLE chat_messages_new (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -492,12 +559,15 @@ async def _ensure_chat_schema(db) -> None:
             );
         """)
         select_chat = "chat_id" if has_chat_id else "NULL AS chat_id"
+        select_cited = "cited_pages" if has_cited_pages else "'[]' AS cited_pages"
         await db.execute(f"""
-            INSERT INTO chat_messages_new (id, chat_id, document_id, role, content, created_at)
-            SELECT id, {select_chat}, document_id, role, content, created_at FROM chat_messages
+            INSERT INTO chat_messages_new (id, chat_id, document_id, role, content, created_at, cited_pages)
+            SELECT id, {select_chat}, document_id, role, content, created_at, {select_cited} FROM chat_messages
         """)
         await db.execute("DROP TABLE chat_messages")
         await db.execute("ALTER TABLE chat_messages_new RENAME TO chat_messages")
+    elif "cited_pages" not in info:
+        await db.execute("ALTER TABLE chat_messages ADD COLUMN cited_pages TEXT DEFAULT '[]'")
 
     await db.execute(
         "CREATE INDEX IF NOT EXISTS idx_chat_messages_chat ON chat_messages(chat_id, created_at)"
@@ -510,10 +580,13 @@ async def _ensure_chat_schema(db) -> None:
     )
     legacy_docs = [r["document_id"] for r in await cursor.fetchall()]
     for doc_id in legacy_docs:
-        dcur = await db.execute(
-            "SELECT note_title, name FROM documents WHERE id = ?", (doc_id,)
-        )
-        drow = await dcur.fetchone()
+        if doc_id is not None:
+            dcur = await db.execute(
+                "SELECT note_title, name FROM documents WHERE id = ?", (doc_id,)
+            )
+            drow = await dcur.fetchone()
+        else:
+            drow = None
         if drow:
             title = drow["note_title"] or os.path.splitext(drow["name"] or "")[0] or "Imported chat"
         else:
@@ -524,10 +597,16 @@ async def _ensure_chat_schema(db) -> None:
             "INSERT INTO chats (id, title, document_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?)",
             (chat_id, title, doc_id, now, now),
         )
-        await db.execute(
-            "UPDATE chat_messages SET chat_id = ? WHERE chat_id IS NULL AND document_id = ?",
-            (chat_id, doc_id),
-        )
+        if doc_id is None:
+            await db.execute(
+                "UPDATE chat_messages SET chat_id = ? WHERE chat_id IS NULL AND document_id IS NULL",
+                (chat_id,),
+            )
+        else:
+            await db.execute(
+                "UPDATE chat_messages SET chat_id = ? WHERE chat_id IS NULL AND document_id = ?",
+                (chat_id, doc_id),
+            )
 
 
 async def list_chats() -> List[Dict[str, Any]]:
@@ -548,10 +627,17 @@ async def create_chat(title: Optional[str], document_id: Optional[str]) -> Dict[
     now = time.time()
     chat_id = f"chat_{uuid.uuid4().hex[:10]}"
     clean_title = (title or "").strip() or "New chat"
+    origin_title: Optional[str] = None
     async with get_db() as db:
         if document_id:
-            cur = await db.execute("SELECT id FROM documents WHERE id = ?", (document_id,))
-            if not await cur.fetchone():
+            cur = await db.execute(
+                "SELECT id, COALESCE(note_title, name) AS origin_title FROM documents WHERE id = ?",
+                (document_id,),
+            )
+            doc_row = await cur.fetchone()
+            if doc_row:
+                origin_title = doc_row["origin_title"]
+            else:
                 document_id = None
         await db.execute(
             "INSERT INTO chats (id, title, document_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?)",
@@ -562,7 +648,7 @@ async def create_chat(title: Optional[str], document_id: Optional[str]) -> Dict[
         "id": chat_id,
         "title": clean_title,
         "document_id": document_id,
-        "origin_title": None,
+        "origin_title": origin_title,
         "message_count": 0,
         "last_preview": None,
         "created_at": now,
@@ -698,11 +784,18 @@ def dedupe_pages(pages: Optional[Iterable[Any]]) -> List[int]:
 async def store_chunks(document_id: str, chunks: List[Dict[str, Any]]) -> None:
     async with get_db() as db:
         await db.execute("DELETE FROM document_chunks WHERE document_id = ?", (document_id,))
-        for chunk in chunks:
-            await db.execute(
+        if chunks:
+            await db.executemany(
                 "INSERT INTO document_chunks (document_id, page, section, text_content) VALUES (?, ?, ?, ?)",
-                (document_id, chunk.get("page", 1), chunk.get("section"), chunk.get("text", ""))
+                [
+                    (document_id, chunk.get("page", 1), chunk.get("section"), chunk.get("text", ""))
+                    for chunk in chunks
+                ],
             )
+        await db.execute(
+            "UPDATE documents SET chunks_indexed = 1 WHERE id = ?",
+            (document_id,),
+        )
         await db.commit()
 
 
@@ -718,12 +811,13 @@ _CHAT_STOPWORDS = frozenset(
 )
 
 async def get_unindexed_pdf_docs() -> List[Dict[str, Any]]:
-    """PDFs that have a file on disk but zero chunks — the reindex worklist."""
+    """PDFs that have a file on disk but have not yet been indexed — the reindex worklist."""
     async with get_db() as db:
         cursor = await db.execute("""
             SELECT d.id, d.file_path FROM documents d
             WHERE (d.doc_type IS NULL OR d.doc_type = 'pdf')
               AND d.file_path IS NOT NULL
+              AND COALESCE(d.chunks_indexed, 0) = 0
               AND NOT EXISTS (
                 SELECT 1 FROM document_chunks c WHERE c.document_id = d.id
               )
@@ -764,11 +858,11 @@ async def search_chunks(document_ids: List[str], query: str, limit: int = 10) ->
     quoted = [f'"{t}"' for t in terms]
 
     # Prefer conjunctive match; fall back to disjunctive for short queries.
-    if len(quoted) > 1:
-        hits = await _run(" AND ".join(quoted))
-        if hits:
-            return hits
     try:
+        if len(quoted) > 1:
+            hits = await _run(" AND ".join(quoted))
+            if hits:
+                return hits
         return await _run(" OR ".join(quoted))
     except aiosqlite.OperationalError:
         # Malformed MATCH (e.g. a query FTS5 cannot parse) must not 500 chat.

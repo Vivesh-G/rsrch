@@ -1,4 +1,4 @@
-import { useEffect } from 'react';
+import { useEffect, useRef } from 'react';
 import type { RefObject } from 'react';
 
 export function useOutsideClick(
@@ -6,15 +6,17 @@ export function useOutsideClick(
   active: boolean,
   onOutsideClick: () => void,
 ): void {
+  const callbackRef = useRef(onOutsideClick);
+  callbackRef.current = onOutsideClick;
+
   useEffect(() => {
     if (!active) return;
-    const onDown = (e: MouseEvent) => {
+    const onDown = (e: PointerEvent) => {
       if (ref.current && !ref.current.contains(e.target as Node)) {
-        onOutsideClick();
+        callbackRef.current();
       }
     };
-    document.addEventListener('mousedown', onDown);
-    return () => document.removeEventListener('mousedown', onDown);
-  }, [ref, active, onOutsideClick]);
+    document.addEventListener('pointerdown', onDown);
+    return () => document.removeEventListener('pointerdown', onDown);
+  }, [ref, active]);
 }
-

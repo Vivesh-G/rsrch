@@ -51,3 +51,31 @@ def test_data_dir_override_and_assets_path(fresh_config):
     assert reloaded.settings.workspace_assets_dir("ws_123") == (
         Path("/tmp/rsrch-custom-data") / "workspaces" / "ws_123" / "assets"
     )
+
+
+def test_non_positive_int_falls_back_to_default(fresh_config):
+    reloaded = fresh_config(MAX_UPLOAD_MB="0", CHAT_RATE_LIMIT="-5", PORT="0")
+    assert reloaded.settings.max_upload_bytes == 50 * 1024 * 1024
+    assert reloaded.settings.chat_rate_limit == 20
+    assert reloaded.settings.port == 8000
+
+
+def test_new_configurable_settings_and_default_model(fresh_config, monkeypatch):
+    monkeypatch.delenv("GEMINI_MODEL", raising=False)
+    reloaded = fresh_config(
+        HOST="0.0.0.0",
+        PORT="9001",
+        COMPILE_CONCURRENCY="4",
+        COMPILE_TIMEOUT_S="60",
+        CHAT_MAX_DOCS="8",
+        CHAT_MAX_WORKSPACES="3",
+    )
+    assert reloaded.settings.gemini_model == "gemini-2.5-flash-lite"
+    assert reloaded.settings.host == "0.0.0.0"
+    assert reloaded.settings.port == 9001
+    assert reloaded.settings.compile_concurrency == 4
+    assert reloaded.settings.compile_timeout_s == 60.0
+    assert reloaded.settings.chat_max_docs == 8
+    assert reloaded.CHAT_MAX_DOCS == 8
+    assert reloaded.settings.chat_max_workspaces == 3
+    assert reloaded.CHAT_MAX_WORKSPACES == 3

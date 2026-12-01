@@ -22,7 +22,7 @@ export function triggerDownloadBlob(
   const blob = content instanceof Blob ? content : new Blob([content], { type: mimeType });
   const url = URL.createObjectURL(blob);
   triggerDownloadUrl(url, filename);
-  URL.revokeObjectURL(url);
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
 /** Position a floating menu near a caret/anchor rect, flipping above if needed and clamping to viewport. */
@@ -36,7 +36,7 @@ export function computePopoverCoords(
   const top =
     spaceBelow < menuHeight && anchor.top > menuHeight
       ? Math.max(margin, anchor.top - menuHeight - 6)
-      : Math.min(window.innerHeight - menuHeight - margin, anchor.bottom + 4);
+      : Math.max(margin, Math.min(window.innerHeight - menuHeight - margin, anchor.bottom + 4));
   const left = Math.max(margin, Math.min(window.innerWidth - menuWidth - margin, anchor.left));
   return { top, left };
 }

@@ -3,6 +3,7 @@ import {
   DEFAULT_PANEL_OPEN,
   DEFAULT_SIDEBAR_WIDTH,
   MAX_SIDEBAR_WIDTH,
+  MIN_PANEL_WIDTH,
   MIN_SIDEBAR_WIDTH,
   PANEL_IDS,
   type PanelId,
@@ -44,6 +45,14 @@ export function usePanelLayout() {
   );
   const [openPanels, setOpenPanels] = useState<Record<PanelId, boolean>>(readInitialOpenPanels);
 
+  const prevChatOpenRef = useRef(openPanels.chat);
+  useEffect(() => {
+    if (prevChatOpenRef.current && !openPanels.chat) {
+      removeStored(STORAGE_KEYS.activeChatId);
+    }
+    prevChatOpenRef.current = openPanels.chat;
+  }, [openPanels.chat]);
+
   useEffect(() => {
     const t = setTimeout(() => {
       for (const id of PANEL_IDS) {
@@ -73,6 +82,8 @@ export function usePanelLayout() {
     () => panelOrder.filter((id) => openPanels[id]),
     [panelOrder, openPanels],
   );
+  const visibleOrderRef = useRef(visibleOrder);
+  visibleOrderRef.current = visibleOrder;
 
   const [panelWeights, setPanelWeights] = useState<Record<PanelId, number>>(equalWeights);
   const prevVisibleCountRef = useRef(visibleOrder.length);
@@ -89,21 +100,12 @@ export function usePanelLayout() {
   const setPanelOpen = useCallback((id: PanelId, nextOpen: boolean) => {
     setOpenPanels((prev) => {
       if (prev[id] === nextOpen) return prev;
-      if (id === 'chat' && !nextOpen) {
-        removeStored(STORAGE_KEYS.activeChatId);
-      }
       return { ...prev, [id]: nextOpen };
     });
   }, []);
 
   const togglePanel = useCallback((id: PanelId) => {
-    setOpenPanels((prev) => {
-      const next = !prev[id];
-      if (id === 'chat' && !next) {
-        removeStored(STORAGE_KEYS.activeChatId);
-      }
-      return { ...prev, [id]: next };
-    });
+    setOpenPanels((prev) => ({ ...prev, [id]: !prev[id] }));
   }, []);
 
   const handleReorder = useCallback(
@@ -132,11 +134,17 @@ export function usePanelLayout() {
 
   const handleMovePanel = useCallback(
     (id: string, dir: -1 | 1) => {
+      const visible = visibleOrderRef.current;
+      const visIdx = visible.indexOf(id as PanelId);
+      const targetVisIdx = visIdx + dir;
+      if (visIdx < 0 || targetVisIdx < 0 || targetVisIdx >= visible.length) return;
+      const targetId = visible[targetVisIdx];
+
       setPanelOrderRaw((prev) => {
         const base = Array.isArray(prev) ? [...prev] : [...PANEL_IDS];
         const i = base.indexOf(id);
-        const j = i + dir;
-        if (i < 0 || j < 0 || j >= base.length) return base;
+        const j = base.indexOf(targetId);
+        if (i < 0 || j < 0) return base;
         [base[i], base[j]] = [base[j], base[i]];
         return base;
       });
@@ -174,13 +182,32 @@ export function usePanelLayout() {
 
   const nudgePanelPair = useCallback(
     (leftId: PanelId, rightId: PanelId) => (delta: number) => {
-      const totalW = window.innerWidth || 1200;
+      const leftEl = document.getElementById(leftId);
+      const rightEl = document.getElementById(rightId);
+      const pairWidth =
+        leftEl && rightEl
+          ? leftEl.getBoundingClientRect().width + rightEl.getBoundingClientRect().width
+          : window.innerWidth || 1200;
+      if (pairWidth < MIN_PANEL_WIDTH * 2) return;
+
+      const screen30Percent = (window.innerWidth || 1200) * 0.3;
+      const minLeftW =
+        leftId === 'viewer'
+          ? Math.max(MIN_PANEL_WIDTH, Math.min(screen30Percent, pairWidth - MIN_PANEL_WIDTH))
+          : MIN_PANEL_WIDTH;
+      const minRightW =
+        rightId === 'viewer'
+          ? Math.max(MIN_PANEL_WIDTH, Math.min(screen30Percent, pairWidth - MIN_PANEL_WIDTH))
+          : MIN_PANEL_WIDTH;
+      if (pairWidth < minLeftW + minRightW) return;
+
       setPanelWeights((prev) => {
         const l = prev[leftId] ?? 1;
         const r = prev[rightId] ?? 1;
         const pairSum = l + r;
-        const frac = delta / Math.max(totalW, 1);
-        const nl = Math.min(pairSum - 0.2, Math.max(0.2, l + frac * pairSum));
+        const currentLeftW = (l / pairSum) * pairWidth;
+        const nextLeftW = Math.max(minLeftW, Math.min(pairWidth - minRightW, currentLeftW + delta));
+        const nl = (nextLeftW / pairWidth) * pairSum;
         return { ...prev, [leftId]: nl, [rightId]: pairSum - nl };
       });
     },
@@ -214,4 +241,3 @@ export function usePanelLayout() {
     toggleRightSidebar,
   };
 }
-

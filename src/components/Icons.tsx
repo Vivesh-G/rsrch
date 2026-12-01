@@ -14,6 +14,7 @@ export const IconLogo: React.FC<IconProps> = ({ size = 24, className = '', style
     xmlns="http://www.w3.org/2000/svg"
     className={`icon-svg ${className}`}
     style={{ overflow: 'visible', ...style }}
+    aria-hidden="true"
     {...rest}
   >
     <circle cx="12" cy="16" r="10" fill="currentColor" />
@@ -33,6 +34,7 @@ export const IconDragHandle: React.FC<IconProps> = ({ size = 16, className = '',
     strokeLinejoin="round"
     className={`icon-svg ${className}`}
     style={{ cursor: 'grab', ...style }}
+    aria-hidden="true"
     {...rest}
   >
     <circle cx="9" cy="5" r="1"></circle>
@@ -58,6 +60,7 @@ export const IconLatex: React.FC<IconProps> = ({ size = 16, className = '', styl
     strokeLinejoin="round"
     className={`icon-svg ${className}`}
     style={style}
+    aria-hidden="true"
     {...rest}
   >
     <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path>
@@ -79,6 +82,7 @@ export const IconDoc: React.FC<IconProps> = ({ size = 16, className = '', style,
     strokeLinejoin="round"
     className={`icon-svg ${className}`}
     style={style}
+    aria-hidden="true"
     {...rest}
   >
     <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
@@ -101,6 +105,7 @@ export const IconRef: React.FC<IconProps> = ({ size = 16, className = '', style,
     strokeLinejoin="round"
     className={`icon-svg ${className}`}
     style={style}
+    aria-hidden="true"
     {...rest}
   >
     <path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H20v20H6.5a2.5 2.5 0 0 1 0-5H20" />
@@ -120,6 +125,7 @@ export const IconSearch: React.FC<IconProps> = ({ size = 15, className = '', sty
     strokeLinejoin="round"
     className={`icon-svg ${className}`}
     style={style}
+    aria-hidden="true"
     {...rest}
   >
     <circle cx="11" cy="11" r="8" />
@@ -139,6 +145,7 @@ export const IconSun: React.FC<IconProps> = ({ size = 16, className = '', style,
     strokeLinejoin="round"
     className={`icon-svg ${className}`}
     style={style}
+    aria-hidden="true"
     {...rest}
   >
     <circle cx="12" cy="12" r="5" />
@@ -165,6 +172,7 @@ export const IconMoon: React.FC<IconProps> = ({ size = 16, className = '', style
     strokeLinejoin="round"
     className={`icon-svg ${className}`}
     style={style}
+    aria-hidden="true"
     {...rest}
   >
     <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z" />
@@ -183,6 +191,7 @@ export const IconMaximize: React.FC<IconProps> = ({ size = 15, className = '', s
     strokeLinejoin="round"
     className={`icon-svg ${className}`}
     style={style}
+    aria-hidden="true"
     {...rest}
   >
     <path d="M8 3H5a2 2 0 0 0-2 2v3m18 0V5a2 2 0 0 0-2-2h-3m0 18h3a2 2 0 0 0 2-2v-3M3 16v3a2 2 0 0 0 2 2h3" />
@@ -201,6 +210,7 @@ export const IconMinimize: React.FC<IconProps> = ({ size = 15, className = '', s
     strokeLinejoin="round"
     className={`icon-svg ${className}`}
     style={style}
+    aria-hidden="true"
     {...rest}
   >
     <path d="M4 14h6m0 0v6m0-6L3 21m17-7h-6m0 0v6m0-6l7 7M4 10h6m0 0V4m0 6L3 3m17 7h-6m0 0V4m0 6l7-7" />
@@ -219,6 +229,7 @@ export const IconTrash: React.FC<IconProps> = ({ size = 14, className = '', styl
     strokeLinejoin="round"
     className={`icon-svg ${className}`}
     style={style}
+    aria-hidden="true"
     {...rest}
   >
     <polyline points="3 6 5 6 21 6" />
@@ -240,6 +251,7 @@ export const IconPlus: React.FC<IconProps> = ({ size = 14, className = '', style
     strokeLinejoin="round"
     className={`icon-svg ${className}`}
     style={style}
+    aria-hidden="true"
     {...rest}
   >
     <line x1="12" y1="5" x2="12" y2="19" />
@@ -259,6 +271,7 @@ export const IconBookmark: React.FC<IconProps> = ({ size = 15, className = '', s
     strokeLinejoin="round"
     className={`icon-svg ${className}`}
     style={style}
+    aria-hidden="true"
     {...rest}
   >
     <polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2" />
@@ -277,6 +290,7 @@ export const IconBookmarkFilled: React.FC<IconProps> = ({ size = 15, className =
     strokeLinejoin="round"
     className={`icon-svg ${className}`}
     style={style}
+    aria-hidden="true"
     {...rest}
   >
     <polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2" />
@@ -295,6 +309,7 @@ export const IconDownload: React.FC<IconProps> = ({ size = 15, className = '', s
     strokeLinejoin="round"
     className={`icon-svg ${className}`}
     style={style}
+    aria-hidden="true"
     {...rest}
   >
     <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
@@ -315,6 +330,7 @@ export const IconSave: React.FC<IconProps> = ({ size = 15, className = '', style
     strokeLinejoin="round"
     className={`icon-svg ${className}`}
     style={style}
+    aria-hidden="true"
     {...rest}
   >
     <path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z" />
@@ -335,6 +351,7 @@ export const IconCheck: React.FC<IconProps> = ({ size = 14, className = '', styl
     strokeLinejoin="round"
     className={`icon-svg ${className}`}
     style={style}
+    aria-hidden="true"
     {...rest}
   >
     <polyline points="20 6 9 17 4 12" />
@@ -353,6 +370,7 @@ export const IconExternalLink: React.FC<IconProps> = ({ size = 14, className = '
     strokeLinejoin="round"
     className={`icon-svg ${className}`}
     style={style}
+    aria-hidden="true"
     {...rest}
   >
     <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6" />
@@ -373,6 +391,7 @@ export const IconCalendar: React.FC<IconProps> = ({ size = 13, className = '', s
     strokeLinejoin="round"
     className={`icon-svg ${className}`}
     style={style}
+    aria-hidden="true"
     {...rest}
   >
     <rect x="3" y="4" width="18" height="18" rx="2" ry="2" />
@@ -394,6 +413,7 @@ export const IconKeyboard: React.FC<IconProps> = ({ size = 15, className = '', s
     strokeLinejoin="round"
     className={`icon-svg ${className}`}
     style={style}
+    aria-hidden="true"
     {...rest}
   >
     <rect x="2" y="4" width="20" height="16" rx="2" ry="2" />
@@ -419,6 +439,7 @@ export const IconBook: React.FC<IconProps> = ({ size = 28, className = '', style
     strokeLinejoin="round"
     className={`icon-svg ${className}`}
     style={style}
+    aria-hidden="true"
     {...rest}
   >
     <path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20" />
@@ -438,6 +459,7 @@ export const IconPencil: React.FC<IconProps> = ({ size = 28, className = '', sty
     strokeLinejoin="round"
     className={`icon-svg ${className}`}
     style={style}
+    aria-hidden="true"
     {...rest}
   >
     <path d="M12 20h9" />
@@ -457,6 +479,7 @@ export const IconClose: React.FC<IconProps> = ({ size = 13, className = '', styl
     strokeLinejoin="round"
     className={`icon-svg ${className}`}
     style={style}
+    aria-hidden="true"
     {...rest}
   >
     <line x1="18" y1="6" x2="6" y2="18" />
@@ -476,6 +499,7 @@ export const IconEye: React.FC<IconProps> = ({ size = 15, className = '', style,
     strokeLinejoin="round"
     className={`icon-svg ${className}`}
     style={style}
+    aria-hidden="true"
     {...rest}
   >
     <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z" />
@@ -495,6 +519,7 @@ export const IconHighlighter: React.FC<IconProps> = ({ size = 14, className = ''
     strokeLinejoin="round"
     className={`icon-svg ${className}`}
     style={style}
+    aria-hidden="true"
     {...rest}
   >
     <path d="m9 11-6 6v3h3l6-6" />
@@ -514,6 +539,7 @@ export const IconCopy: React.FC<IconProps> = ({ size = 14, className = '', style
     strokeLinejoin="round"
     className={`icon-svg ${className}`}
     style={style}
+    aria-hidden="true"
     {...rest}
   >
     <rect x="9" y="9" width="13" height="13" rx="2" ry="2" />
@@ -533,6 +559,7 @@ export const IconChat: React.FC<IconProps> = ({ size = 15, className = '', style
     strokeLinejoin="round"
     className={`icon-svg ${className}`}
     style={style}
+    aria-hidden="true"
     {...rest}
   >
     <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
@@ -551,6 +578,7 @@ export const IconChevronLeft: React.FC<IconProps> = ({ size = 15, className = ''
     strokeLinejoin="round"
     className={`icon-svg ${className}`}
     style={style}
+    aria-hidden="true"
     {...rest}
   >
     <polyline points="15 18 9 12 15 6" />
@@ -569,6 +597,7 @@ export const IconChevronRight: React.FC<IconProps> = ({ size = 15, className = '
     strokeLinejoin="round"
     className={`icon-svg ${className}`}
     style={style}
+    aria-hidden="true"
     {...rest}
   >
     <polyline points="9 18 15 12 9 6" />
@@ -587,6 +616,7 @@ export const IconSettings: React.FC<IconProps> = ({ size = 16, className = '', s
     strokeLinejoin="round"
     className={`icon-svg ${className}`}
     style={style}
+    aria-hidden="true"
     {...rest}
   >
     <circle cx="12" cy="12" r="3" />
@@ -606,6 +636,7 @@ export const IconKey: React.FC<IconProps> = ({ size = 16, className = '', style,
     strokeLinejoin="round"
     className={`icon-svg ${className}`}
     style={style}
+    aria-hidden="true"
     {...rest}
   >
     <path d="M21 2l-2 2m-1.5 1.5L14 9a5 5 0 1 0 3 3l5.5-5.5V5h-3v2h-2V4h-1.5z" />
@@ -624,6 +655,7 @@ export const IconEyeOff: React.FC<IconProps> = ({ size = 16, className = '', sty
     strokeLinejoin="round"
     className={`icon-svg ${className}`}
     style={style}
+    aria-hidden="true"
     {...rest}
   >
     <path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19m-6.72-1.07a3 3 0 1 1-4.24-4.24" />
@@ -643,6 +675,7 @@ export const IconSparkles: React.FC<IconProps> = ({ size = 16, className = '', s
     strokeLinejoin="round"
     className={`icon-svg ${className}`}
     style={style}
+    aria-hidden="true"
     {...rest}
   >
     <path d="m12 3-1.912 5.813a2 2 0 0 1-1.275 1.275L3 12l5.813 1.912a2 2 0 0 1 1.275 1.275L12 21l1.912-5.813a2 2 0 0 1 1.275-1.275L21 12l-5.813-1.912a2 2 0 0 1-1.275-1.275L12 3Z" />
@@ -665,6 +698,7 @@ export const IconSliders: React.FC<IconProps> = ({ size = 16, className = '', st
     strokeLinejoin="round"
     className={`icon-svg ${className}`}
     style={style}
+    aria-hidden="true"
     {...rest}
   >
     <line x1="4" y1="21" x2="4" y2="14" />
@@ -691,6 +725,7 @@ export const IconHistory: React.FC<IconProps> = ({ size = 16, className = '', st
     strokeLinejoin="round"
     className={`icon-svg ${className}`}
     style={style}
+    aria-hidden="true"
     {...rest}
   >
     <path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8" />
@@ -711,6 +746,7 @@ export const IconFolder: React.FC<IconProps> = ({ size = 16, className = '', sty
     strokeLinejoin="round"
     className={`icon-svg ${className}`}
     style={style}
+    aria-hidden="true"
     {...rest}
   >
     <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z" />
@@ -729,6 +765,7 @@ export const IconUser: React.FC<IconProps> = ({ size = 16, className = '', style
     strokeLinejoin="round"
     className={`icon-svg ${className}`}
     style={style}
+    aria-hidden="true"
     {...rest}
   >
     <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2" />

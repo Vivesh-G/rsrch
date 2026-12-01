@@ -53,9 +53,23 @@ export function SlashCommandMenu<T extends SlashCommandItem>({
     >
       <div className="slash-menu-head">
         <span>Blocks & Tools</span>
-        <kbd onClick={onClose}>ESC to close</kbd>
+        <button
+          type="button"
+          onClick={onClose}
+          aria-label="Close slash commands menu"
+          style={{
+            background: 'none',
+            border: 'none',
+            padding: 0,
+            cursor: 'pointer',
+            color: 'inherit',
+            font: 'inherit',
+          }}
+        >
+          <kbd>ESC to close</kbd>
+        </button>
       </div>
-      <div className="slash-menu-list" ref={listRef}>
+      <div className="slash-menu-list" ref={listRef} role="listbox" aria-label="Slash commands">
         {items.length === 0 ? (
           <div className="slash-menu-empty">No matching commands</div>
         ) : (
@@ -64,6 +78,8 @@ export function SlashCommandMenu<T extends SlashCommandItem>({
             return (
               <button
                 key={cmd.id}
+                role="option"
+                aria-selected={isSelected}
                 className={`slash-item ${isSelected ? 'active' : ''}`}
                 onClick={() => onSelect(cmd)}
                 type="button"

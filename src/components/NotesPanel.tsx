@@ -1,4 +1,4 @@
-import React, { useState, useRef, useCallback } from 'react';
+import React, { useState, useRef, useCallback, useEffect } from 'react';
 import type { DocumentItem } from '../types';
 import { getDocDisplayName, cleanDocName, isLatexDoc } from '../utils/document';
 import { toMs, triggerDownloadBlob } from '../utils/dom';
@@ -74,6 +74,7 @@ const NotesPanelInner: React.FC<NotesPanelProps> = ({
   const [isTagMenuOpen, setIsTagMenuOpen] = useState<boolean>(false);
   const [customTagInput, setCustomTagInput] = useState<string>('');
   const tagMenuRef = useRef<HTMLDivElement>(null);
+  const getLatestContentRef = useRef<(() => string) | null>(null);
 
   const isInactive = !doc;
   const latexDoc = isLatexDoc(doc);
@@ -81,6 +82,30 @@ const NotesPanelInner: React.FC<NotesPanelProps> = ({
 
   const closeTagMenu = useCallback(() => setIsTagMenuOpen(false), []);
   useOutsideClick(tagMenuRef, isTagMenuOpen, closeTagMenu);
+
+  useEffect(() => {
+    if (!isTagMenuOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        setIsTagMenuOpen(false);
+      }
+    };
+    document.addEventListener('keydown', onKeyDown);
+    return () => document.removeEventListener('keydown', onKeyDown);
+  }, [isTagMenuOpen]);
+
+  const getLatestContent = useCallback(() => {
+    return getLatestContentRef.current ? getLatestContentRef.current() : noteContent;
+  }, [noteContent]);
+
+  const handleManualSaveClick = () => {
+    const latest = getLatestContent();
+    if (latest !== noteContent) {
+      onNoteChange(latest);
+    }
+    onManualSave?.(latest);
+  };
 
   const handleSelectTag = (tag: string) => {
     const clean = tag.trim().slice(0, MAX_TAG_LEN);
@@ -97,19 +122,19 @@ const NotesPanelInner: React.FC<NotesPanelProps> = ({
     }
   };
 
-
-
-
-
   const handleDownloadNote = () => {
     if (!doc) return;
+    const latest = getLatestContent();
+    if (latest !== noteContent) {
+      onNoteChange(latest);
+    }
     const ext = latexDoc ? '.tex' : '.md';
     const mime = latexDoc ? 'text/x-tex;charset=utf-8' : 'text/markdown;charset=utf-8';
     const base = cleanDocName(currentTitle).trim() || 'document';
     const safeName = base.replace(/[\\/:*?"<>|]/g, '').slice(0, 100) || 'document';
-    triggerDownloadBlob(noteContent, `${safeName}${ext}`, mime);
+    triggerDownloadBlob(latest, `${safeName}${ext}`, mime);
     // Persist the same snapshot that was downloaded.
-    onManualSave?.(noteContent);
+    onManualSave?.(latest);
   };
 
   return (
@@ -158,7 +183,7 @@ const NotesPanelInner: React.FC<NotesPanelProps> = ({
               id="saveBtn"
               title="Save note (Ctrl+S)"
               aria-label="Save note"
-              onClick={() => onManualSave?.(noteContent)}
+              onClick={handleManualSaveClick}
               type="button"
             >
               {saveStatus === 'saved' ? <IconCheck size={13} /> : <IconSave size={13} />}
@@ -198,8 +223,18 @@ const NotesPanelInner: React.FC<NotesPanelProps> = ({
             <span
               className={`tag ${tagClass(doc?.tag)}`}
               id="metaTag"
+              role="button"
+              tabIndex={0}
+              aria-haspopup="true"
+              aria-expanded={isTagMenuOpen}
               title="Click to change category tag"
               onClick={() => setIsTagMenuOpen((prev) => !prev)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' || e.key === ' ') {
+                  e.preventDefault();
+                  setIsTagMenuOpen((prev) => !prev);
+                }
+              }}
             >
               {doc?.tag || 'General'}
             </span>
@@ -278,6 +313,7 @@ const NotesPanelInner: React.FC<NotesPanelProps> = ({
             onChange={onNoteChange}
             onManualSave={onManualSave}
             onWordCountChange={setWordCount}
+            getLatestContentRef={getLatestContentRef}
           />
         ) : doc ? (
           <LiveMarkdownEditor
@@ -285,6 +321,7 @@ const NotesPanelInner: React.FC<NotesPanelProps> = ({
             onChange={onNoteChange}
             onManualSave={onManualSave}
             onWordCountChange={setWordCount}
+            getLatestContentRef={getLatestContentRef}
           />
         ) : null}
       </div>

@@ -10,15 +10,17 @@ done
 ROOT_DIR="$( cd -P "$( dirname "$SOURCE" )" >/dev/null 2>&1 && pwd )"
 cd "$ROOT_DIR"
 
+if [ ! -f "dist/index.html" ]; then
+    echo "[Rsrch Warning] Frontend build (dist/) is missing. Run 'npm run build' first if the UI does not load."
+fi
+
 # 1. Fast path with uv if installed
 if command -v uv >/dev/null 2>&1; then
     if [ ! -d ".venv" ]; then
         echo "[Rsrch] Initializing environment with uv..."
-        uv venv .venv
+        uv sync --no-dev
     fi
     source .venv/bin/activate
-    echo "[Rsrch] Verifying dependencies..."
-    uv pip install -r requirements.txt --quiet
     exec python main.py
 fi
 

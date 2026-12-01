@@ -39,6 +39,14 @@ def test_balanced_ignores_comments():
     )
     # Nor are commented-out environments.
     assert has_balanced_environments("% \\begin{itemize}\n\\section{Y}")
+    # Even number of backslashes before % starts a comment; odd escapes %.
+    assert has_balanced_environments("\\section{X}\\\\% comment with {\n")
+    assert not has_balanced_environments("50\\% {unclosed")
+    # Even backslashes before } means } is a real closing brace.
+    assert has_balanced_environments("\\textbf{line1\\\\}")
+    # Verbatim blocks can contain arbitrary unbalanced braces.
+    assert has_balanced_environments("\\begin{verbatim} { \\begin{foo} \\end{verbatim}")
+    assert has_balanced_environments("Inline \\verb|{| brace.")
 
 
 # --- citation markers & DSPy delimiter sanitization ----------------------------
@@ -53,10 +61,14 @@ def test_strip_removes_all_marker_forms():
 def test_strip_leaves_non_citations_alone():
     text = "The value $[3]$ and $x_{3}$ stay."
     assert strip_page_citations(text) == text
+    # Preserve LaTeX optional citation arguments.
+    latex = "As shown in \\cite[p. 12]{smith2020} and \\citep[see][p. 4]{doe2021}."
+    assert strip_page_citations(latex) == latex
 
 
 def test_extract_handles_ranges_and_lists():
     assert extract_page_citations("a [p. 3] b [pp. 10-12] c [p. 1, p. 2]") == [1, 2, 3, 10, 11, 12]
+    assert extract_page_citations("bad [p. 0] ok [p. 2]") == [2]
     assert extract_page_citations("nothing here") == []
 
 
@@ -74,7 +86,7 @@ def test_resolve_ai_config_precedence_and_fallbacks(monkeypatch):
         dataclasses.replace(
             ai_config.app_settings,
             gemini_api_key="env-key",
-            gemini_model="gemini-3.5-flash-lite",
+            gemini_model="gemini-2.5-flash-lite",
         ),
     )
 
@@ -83,17 +95,21 @@ def test_resolve_ai_config_precedence_and_fallbacks(monkeypatch):
             "gemini_api_key": "db-key",
             "gemini_model": "none",
             "ai_temperature": "not-a-float",
-            "user_name": "Ada",
+            "user_name": "   ",
         },
         api_key_override="req-key",
     )
     assert cfg.api_key == "req-key"
-    assert cfg.model == "gemini-3.5-flash-lite"
+    assert cfg.model == "gemini-2.5-flash-lite"
     assert cfg.temperature == 0.7
-    assert cfg.user_name == "Ada"
+    assert cfg.user_name == "Researcher"
 
     lm = ai_config.get_dspy_lm(cfg)
-    assert lm.model == "gemini/gemini-3.5-flash-lite"
+    assert lm.model == "gemini/gemini-2.5-flash-lite"
+
+    # Already-prefixed model is not double-prefixed.
+    prefixed_cfg = dataclasses.replace(cfg, model="gemini/gemini-2.5-flash-lite")
+    assert ai_config.get_dspy_lm(prefixed_cfg).model == "gemini/gemini-2.5-flash-lite"
 
 
 # --- DSPy modules (DummyLM, no network) ----------------------------------------

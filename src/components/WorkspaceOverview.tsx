@@ -79,12 +79,12 @@ const WorkspaceOverviewInner: React.FC<WorkspaceOverviewProps> = ({
           </div>
         </div>
         <div className="ws-ov-actions" style={{ display: 'flex', alignItems: 'center', gap: '6px', flexShrink: 0, marginLeft: 'auto' }}>
-          {workspace && (
+          {workspace && onDeleteWorkspace && (
             <button
               className="icon-btn small ws-ov-delete"
               title={`Delete workspace "${workspace.name}"`}
               aria-label={`Delete workspace "${workspace.name}"`}
-              onClick={() => onDeleteWorkspace?.(workspace.id)}
+              onClick={() => onDeleteWorkspace(workspace.id)}
               type="button"
             >
               <IconTrash size={14} />
@@ -102,8 +102,8 @@ const WorkspaceOverviewInner: React.FC<WorkspaceOverviewProps> = ({
             <button
               className="icon-btn small panel-close-btn"
               id="closeOverviewBtn"
-              title="Close PDF viewer (move to right sidebar)"
-              aria-label="Close PDF viewer panel"
+              title="Close workspace overview"
+              aria-label="Close workspace overview"
               onClick={onClose}
               type="button"
             >
@@ -121,25 +121,36 @@ const WorkspaceOverviewInner: React.FC<WorkspaceOverviewProps> = ({
               <div
                 key={d.id}
                 className="ws-card"
+                role="button"
+                tabIndex={0}
                 onClick={() => workspace && onSelectDoc(workspace.id, d.id)}
+                onKeyDown={(e) => {
+                  if (e.target !== e.currentTarget) return;
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault();
+                    if (workspace) onSelectDoc(workspace.id, d.id);
+                  }
+                }}
               >
-                <button
-                  className="card-delete-btn"
-                  title={`Delete "${displayName}"`}
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    if (workspace) {
-                      onDeleteDoc?.(d.id);
-                    }
-                  }}
-                  type="button"
-                >
-                  <IconClose size={12} />
-                </button>
+                {workspace && onDeleteDoc && (
+                  <button
+                    className="card-delete-btn"
+                    title={`Delete "${displayName}"`}
+                    aria-label={`Delete "${displayName}"`}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onDeleteDoc(d.id);
+                    }}
+                    type="button"
+                  >
+                    <IconClose size={12} />
+                  </button>
+                )}
                 {onRenameDoc && renamingId !== d.id && (
                   <button
                     className="card-rename-btn"
                     title={`Rename "${displayName}"`}
+                    aria-label={`Rename "${displayName}"`}
                     onClick={(e) => {
                       e.stopPropagation();
                       setRenamingId(d.id);
@@ -183,8 +194,12 @@ const WorkspaceOverviewInner: React.FC<WorkspaceOverviewProps> = ({
           <div className="panel-empty-icon">
             <IconBook size={48} />
           </div>
-          <h3>Welcome to Rsrch</h3>
-          <p>Create a workspace, then add PDFs to read and take notes side by side.</p>
+          <h3>{workspace ? `No documents in ${workspace.name}` : 'Welcome to Rsrch'}</h3>
+          <p>
+            {workspace
+              ? 'Add a PDF or drag and drop files here to read and take notes side by side.'
+              : 'Create a workspace, then add PDFs to read and take notes side by side.'}
+          </p>
           <button
             className="pill-btn add-btn"
             id="wsEmptyAddBtn"

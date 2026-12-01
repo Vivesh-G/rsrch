@@ -18,7 +18,7 @@
   --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
   --font-main: var(--font-sans);
   --font-technical: var(--font-mono);
-  --font-serif: var(--font-sans);
+  --font-serif: Georgia, 'Times New Roman', serif;
 
   /* Light Mode Canvas & Surfaces */
   --bg: #F5F5F5;
@@ -109,7 +109,8 @@
 }
 
 /* Dark Mode Tokens */
-body.dark, [data-theme="dark"] {
+:root[data-theme="dark"],
+body.dark {
   --bg: #09090B;
   --surface: #111113;
   --surface-subtle: #18181B;
@@ -206,8 +207,8 @@ body {
   color: inherit;
 }
 
-body.dark ::selection,
-[data-theme="dark"] ::selection {
+:root[data-theme="dark"] ::selection,
+body.dark ::selection {
   background: var(--selection-bg);
   color: inherit;
 }
@@ -481,7 +482,7 @@ body.dark ::selection,
   width: 7px;
   height: 7px;
   border-radius: 50%;
-  background: #F59E0B;
+  background: var(--warning, #F59E0B);
   box-shadow: 0 0 0 2px var(--surface);
   animation: pulseWarning 2.4s ease-in-out infinite;
 }
@@ -521,9 +522,9 @@ body.dark ::selection,
 }
 
 .sidebar {
-  width: 260px;
-  min-width: 220px;
-  max-width: 440px;
+  width: 240px;
+  min-width: 180px;
+  max-width: 420px;
   flex-shrink: 0;
   background: var(--surface);
   border: 1px solid var(--border);

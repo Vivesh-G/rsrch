@@ -11,7 +11,11 @@ import {
   IconLogo,
 } from './Icons';
 import { KeyboardShortcutsModal } from './KeyboardShortcutsModal';
-import { STORAGE_KEYS, readRawStored, writeRawStored } from '../utils/storage';
+import { STORAGE_KEYS, readRawStored, removeStored, writeRawStored } from '../utils/storage';
+
+const IS_MAC =
+  typeof navigator !== 'undefined' &&
+  /Mac|iPhone|iPad|iPod/i.test(navigator.platform || navigator.userAgent);
 
 interface TopBarProps {
   searchQuery: string;
@@ -107,11 +111,7 @@ const TopBarInner: React.FC<TopBarProps> = ({
     const systemDark = window.matchMedia('(prefers-color-scheme: dark)').matches;
     const matchesSystem = nextDark === systemDark;
     if (matchesSystem) {
-      try {
-        localStorage.removeItem(STORAGE_KEYS.theme);
-      } catch {
-        // Ignore storage errors (e.g. blocked site data)
-      }
+      removeStored(STORAGE_KEYS.theme);
     } else {
       writeRawStored(STORAGE_KEYS.theme, target);
     }
@@ -124,9 +124,9 @@ const TopBarInner: React.FC<TopBarProps> = ({
 
   const toggleFocus = () => {
     if (document.fullscreenElement) {
-      document.exitFullscreen?.();
+      document.exitFullscreen?.().catch(() => {});
     } else {
-      document.documentElement.requestFullscreen?.();
+      document.documentElement.requestFullscreen?.().catch(() => {});
     }
   };
 
@@ -137,7 +137,20 @@ const TopBarInner: React.FC<TopBarProps> = ({
     <>
       <header className="topbar">
         <div className="topbar-left">
-          <div className="brand-text" onClick={onSelectOverview} style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+          <div
+            className="brand-text"
+            role="button"
+            tabIndex={0}
+            aria-label="Go to workspace overview"
+            onClick={onSelectOverview}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' || e.key === ' ') {
+                e.preventDefault();
+                onSelectOverview();
+              }
+            }}
+            style={{ display: 'flex', alignItems: 'center', gap: '8px' }}
+          >
             <IconLogo size={28} />
             <strong style={{ fontSize: '18px' }}>Rsrch</strong>
           </div>
@@ -151,10 +164,11 @@ const TopBarInner: React.FC<TopBarProps> = ({
               ref={searchInputRef}
               type="text"
               placeholder="Search documents…"
+              aria-label="Search documents"
               value={localQuery}
               onChange={(e) => handleSearchInput(e.target.value)}
             />
-            <kbd className="search-kbd">Ctrl K</kbd>
+            <kbd className="search-kbd">{IS_MAC ? '⌘K' : 'Ctrl K'}</kbd>
           </div>
         </div>
 
@@ -173,6 +187,7 @@ const TopBarInner: React.FC<TopBarProps> = ({
             className="icon-btn"
             id="shortcutsBtn"
             title="Keyboard shortcuts"
+            aria-label="Keyboard shortcuts"
             onClick={() => setIsShortcutsOpen(true)}
             type="button"
           >
@@ -182,6 +197,8 @@ const TopBarInner: React.FC<TopBarProps> = ({
             className={`icon-btn ${isChatOpen ? 'active' : ''}`}
             id="chatBtn"
             title="Toggle Chat"
+            aria-label={isChatOpen ? 'Close Chat panel' : 'Open Chat panel'}
+            aria-pressed={isChatOpen}
             onClick={onToggleChat}
             type="button"
           >
@@ -191,6 +208,7 @@ const TopBarInner: React.FC<TopBarProps> = ({
             className="icon-btn"
             id="themeBtn"
             title={isDark ? 'Light mode' : 'Dark mode'}
+            aria-label={isDark ? 'Switch to light mode' : 'Switch to dark mode'}
             onClick={toggleTheme}
             type="button"
           >
@@ -200,6 +218,7 @@ const TopBarInner: React.FC<TopBarProps> = ({
             className="icon-btn"
             id="focusBtn"
             title={isFullscreen ? 'Exit focus mode' : 'Focus mode'}
+            aria-label={isFullscreen ? 'Exit focus mode' : 'Enter focus mode'}
             onClick={toggleFocus}
             type="button"
           >

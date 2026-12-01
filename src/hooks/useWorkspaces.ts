@@ -28,6 +28,8 @@ interface UseWorkspacesOptions {
   onDocDeleted: (docId: string) => void;
 }
 
+const MAX_TAG_LENGTH = 30;
+
 export function useWorkspaces({ onSeedNotes, onDocDeleted }: UseWorkspacesOptions) {
   const [workspaces, setWorkspaces] = useState<Workspace[]>(DEFAULT_WORKSPACES);
   const [activeWsId, setActiveWsId] = usePersistentState<string>(
@@ -43,7 +45,8 @@ export function useWorkspaces({ onSeedNotes, onDocDeleted }: UseWorkspacesOption
 
   const fileInputRef = useRef<HTMLInputElement>(null);
   const pendingWsIdRef = useRef<string | null>(null);
-  const tagSaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const tagSaveTimersRef = useRef<Map<string, ReturnType<typeof setTimeout>>>(new Map());
+  const userSelectedRef = useRef(false);
 
   const workspacesRef = useRef(workspaces);
   workspacesRef.current = workspaces;
@@ -53,18 +56,31 @@ export function useWorkspaces({ onSeedNotes, onDocDeleted }: UseWorkspacesOption
   activeDocIdRef.current = activeDocId;
 
   useEffect(() => {
+    const timers = tagSaveTimersRef.current;
     return () => {
-      if (tagSaveTimerRef.current) clearTimeout(tagSaveTimerRef.current);
+      for (const timer of timers.values()) {
+        clearTimeout(timer);
+      }
+      timers.clear();
     };
   }, []);
 
   // Load workspaces on mount and reconcile persisted selection against backend.
   useEffect(() => {
+    let cancelled = false;
     api
       .getWorkspaces()
       .then((loaded) => {
-        if (!loaded || loaded.length === 0) return;
+        if (cancelled || !Array.isArray(loaded)) return;
         setWorkspaces(loaded);
+        if (loaded.length === 0) {
+          if (!userSelectedRef.current) {
+            setActiveWsId('');
+            setActiveDocId(null);
+          }
+          return;
+        }
+        if (userSelectedRef.current) return;
         const storedWs = readStoredJson<string>(STORAGE_KEYS.activeWorkspace, loaded[0].id);
         const ws = loaded.find((w) => w.id === storedWs) || loaded[0];
         setActiveWsId(ws.id);
@@ -73,8 +89,12 @@ export function useWorkspaces({ onSeedNotes, onDocDeleted }: UseWorkspacesOption
         setActiveDocId(docOk ? storedDoc : null);
       })
       .catch((err) => {
+        if (cancelled) return;
         console.warn('Could not load workspaces from backend, using local state:', err);
       });
+    return () => {
+      cancelled = true;
+    };
   }, [setActiveWsId, setActiveDocId]);
 
   const activeWorkspace = useMemo(
@@ -87,10 +107,14 @@ export function useWorkspaces({ onSeedNotes, onDocDeleted }: UseWorkspacesOption
   );
   const activeDocName = getDocDisplayName(activeDoc, 'this document');
 
-  const selectOverview = useCallback(() => setActiveDocId(null), [setActiveDocId]);
+  const selectOverview = useCallback(() => {
+    userSelectedRef.current = true;
+    setActiveDocId(null);
+  }, [setActiveDocId]);
 
   const selectWorkspace = useCallback(
     (wsId: string) => {
+      userSelectedRef.current = true;
       setActiveWsId(wsId);
       setActiveDocId(null);
     },
@@ -99,6 +123,7 @@ export function useWorkspaces({ onSeedNotes, onDocDeleted }: UseWorkspacesOption
 
   const selectDoc = useCallback(
     (wsId: string, docId: string) => {
+      userSelectedRef.current = true;
       setActiveWsId(wsId);
       setActiveDocId(docId);
     },
@@ -118,6 +143,7 @@ export function useWorkspaces({ onSeedNotes, onDocDeleted }: UseWorkspacesOption
     async (name: string) => {
       const trimmed = name.trim();
       if (!trimmed) return;
+      userSelectedRef.current = true;
       setNewWorkspaceOpen(false);
       try {
         const newWs = await api.createWorkspace(trimmed);
@@ -148,6 +174,12 @@ export function useWorkspaces({ onSeedNotes, onDocDeleted }: UseWorkspacesOption
         console.warn('Failed to delete workspace on backend:', err);
       }
       const prev = workspacesRef.current;
+      const deletedWs = prev.find((w) => w.id === wsId);
+      if (deletedWs) {
+        for (const doc of deletedWs.docs) {
+          onDocDeleted(doc.id);
+        }
+      }
       const next = prev.filter((w) => w.id !== wsId);
       if (next.length === 0) {
         setWorkspaces([
@@ -163,13 +195,12 @@ export function useWorkspaces({ onSeedNotes, onDocDeleted }: UseWorkspacesOption
         setActiveDocId(null);
         return;
       }
-      const deletedActive = prev.find((w) => w.id === wsId);
-      const hadActiveDoc = deletedActive?.docs.some((d) => d.id === activeDocIdRef.current) ?? false;
+      const hadActiveDoc = deletedWs?.docs.some((d) => d.id === activeDocIdRef.current) ?? false;
       setWorkspaces(next);
       setActiveWsId((prevActive) => (prevActive === wsId ? next[0].id : prevActive));
       if (hadActiveDoc) setActiveDocId(null);
     },
-    [setActiveWsId, setActiveDocId],
+    [onDocDeleted, setActiveWsId, setActiveDocId],
   );
 
   const doDeleteDoc = useCallback(
@@ -239,11 +270,12 @@ export function useWorkspaces({ onSeedNotes, onDocDeleted }: UseWorkspacesOption
         .slice(0, MAX_FILES_PER_BATCH);
       const oversized = pdfFiles.filter((f) => f.size > MAX_PDF_UPLOAD_BYTES).map((f) => f.name);
       const files = pdfFiles.filter((f) => f.size <= MAX_PDF_UPLOAD_BYTES);
+      const maxSizeMb = Math.round(MAX_PDF_UPLOAD_BYTES / (1024 * 1024));
       if (oversized.length) {
-        console.warn(`Skipped ${oversized.length} file(s) over 50MB:`, oversized);
+        console.warn(`Skipped ${oversized.length} file(s) over ${maxSizeMb}MB:`, oversized);
       }
       if (all.length > files.length + oversized.length) {
-        console.warn('Some files were skipped (non-PDF or over the 10-file batch limit).');
+        console.warn(`Some files were skipped (non-PDF or over the ${MAX_FILES_PER_BATCH}-file batch limit).`);
       }
       if (!files.length) return;
 
@@ -273,6 +305,7 @@ export function useWorkspaces({ onSeedNotes, onDocDeleted }: UseWorkspacesOption
       }
       if (!added.length) return;
 
+      userSelectedRef.current = true;
       setWorkspaces((prev) =>
         prev.map((w) =>
           w.id === targetWsId ? { ...w, expanded: true, docs: [...w.docs, ...added] } : w,
@@ -310,6 +343,7 @@ export function useWorkspaces({ onSeedNotes, onDocDeleted }: UseWorkspacesOption
     async (targetWsId: string) => {
       try {
         const doc = await api.createLatexDocument(targetWsId, 'New LaTeX Document');
+        userSelectedRef.current = true;
         setWorkspaces((prev) =>
           prev.map((w) =>
             w.id === targetWsId ? { ...w, expanded: true, docs: [...w.docs, doc] } : w,
@@ -351,16 +385,25 @@ export function useWorkspaces({ onSeedNotes, onDocDeleted }: UseWorkspacesOption
   const handleTagChange = useCallback((newTag: string) => {
     const id = activeDocIdRef.current;
     if (!id) return;
+    const bounded = newTag.slice(0, MAX_TAG_LENGTH);
     setWorkspaces((prev) =>
       prev.map((w) => ({
         ...w,
-        docs: w.docs.map((d) => (d.id === id ? { ...d, tag: newTag } : d)),
+        docs: w.docs.map((d) => (d.id === id ? { ...d, tag: bounded } : d)),
       })),
     );
-    if (tagSaveTimerRef.current) clearTimeout(tagSaveTimerRef.current);
-    tagSaveTimerRef.current = setTimeout(() => {
-      api.updateDocument(id, { tag: newTag }).catch(() => {});
+    const existingTimer = tagSaveTimersRef.current.get(id);
+    if (existingTimer) clearTimeout(existingTimer);
+    const trimmed = bounded.trim();
+    if (trimmed.length < 1) {
+      tagSaveTimersRef.current.delete(id);
+      return;
+    }
+    const timer = setTimeout(() => {
+      tagSaveTimersRef.current.delete(id);
+      api.updateDocument(id, { tag: trimmed }).catch(() => {});
     }, 400);
+    tagSaveTimersRef.current.set(id, timer);
   }, []);
 
   const resolveDocTitle = useCallback((id: string): string | null => {
@@ -372,7 +415,7 @@ export function useWorkspaces({ onSeedNotes, onDocDeleted }: UseWorkspacesOption
     const all = workspacesRef.current;
     const ws = all.find((w) => w.id === activeWsIdRef.current) || all[0];
     if (!ws) return [];
-    return ws.docs.filter((d) => d.doc_type === 'pdf' || d.doc_type === 'latex' || d.doc_type === undefined);
+    return ws.docs;
   }, []);
 
   return {
@@ -408,4 +451,3 @@ export function useWorkspaces({ onSeedNotes, onDocDeleted }: UseWorkspacesOption
     listContextDocs,
   };
 }
-

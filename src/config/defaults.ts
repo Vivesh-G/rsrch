@@ -3,7 +3,7 @@ import type { AppSettings } from '../types';
 export const DEFAULT_SETTINGS: AppSettings = {
   user_name: 'Researcher',
   user_affiliation: '',
-  gemini_model: 'gemini-3.5-flash-lite',
+  gemini_model: 'gemini-2.5-flash-lite',
   gemini_api_key: '',
   gemini_api_key_set: false,
   gemini_api_key_masked: '',
@@ -32,10 +32,10 @@ export const MAX_SIDEBAR_WIDTH = 420;
 export const MIN_PANEL_WIDTH = 160;
 
 export const GEMINI_MODELS = [
-  { id: 'gemini-3.5-flash-lite', name: 'Gemini 3.5 Flash Lite', desc: 'Default · Ultra fast & lightweight (Free tier)' },
-  { id: 'gemini-3.5-flash', name: 'Gemini 3.5 Flash', desc: 'High-speed multimodal reasoning (Free tier)' },
-  { id: 'gemma-4-31b-it', name: 'Gemma 4 31B IT', desc: 'High-capacity open instruction model (Free tier)' },
-  { id: 'gemma-4-26b-a4b-it', name: 'Gemma 4 26B A4B IT', desc: 'Architecture-optimized instruction model (Free tier)' },
+  { id: 'gemini-2.5-flash-lite', name: 'Gemini 2.5 Flash Lite', desc: 'Default · Ultra fast & lightweight (Free tier)' },
+  { id: 'gemini-2.5-flash', name: 'Gemini 2.5 Flash', desc: 'High-speed multimodal reasoning' },
+  { id: 'gemini-2.5-pro', name: 'Gemini 2.5 Pro', desc: 'Deep reasoning & complex synthesis' },
+  { id: 'gemini-2.0-flash', name: 'Gemini 2.0 Flash', desc: 'Fast general-purpose multimodal model' },
 ] as const;
 
 export const MAX_ATTACHED_DOCS = 6;

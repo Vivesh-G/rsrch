@@ -10,9 +10,10 @@ class RateLimitExceeded(Exception):
 class ChatRateLimiter:
     """Sliding-window in-memory rate limiter per key with periodic sweep."""
 
-    def __init__(self, limit: int, window_s: float):
+    def __init__(self, limit: int, window_s: float, message: str = "Too many chat requests, slow down"):
         self.limit = limit
         self.window_s = window_s
+        self.message = message
         self._hits: Dict[str, Deque[float]] = {}
         self._last_sweep = 0.0
 
@@ -23,7 +24,7 @@ class ChatRateLimiter:
             hits.popleft()
 
         if len(hits) >= self.limit:
-            raise RateLimitExceeded("Too many chat requests, slow down")
+            raise RateLimitExceeded(self.message)
 
         hits.append(now)
 

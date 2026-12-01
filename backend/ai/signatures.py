@@ -10,16 +10,13 @@ class GroundedPaperQA(dspy.Signature):
         desc="Persona and output-style instructions the assistant must follow"
     )
     context: list[str] = dspy.InputField(
-        desc="Paper excerpts formatted as '[Page X | Section Y]: content'"
+        desc="Paper excerpts formatted as '[p. X | Document Title | Section Y]: content'"
     )
     chat_history: list[str] = dspy.InputField(
         desc="Recent conversation messages (excluding the current question) for continuity"
     )
     question: str = dspy.InputField(desc="User's research question")
 
-    reasoning: str = dspy.OutputField(
-        desc="Step-by-step analysis of the evidence before answering"
-    )
     answer: str = dspy.OutputField(
         desc="Academic answer in Markdown with [p. X] citations and LaTeX math"
     )

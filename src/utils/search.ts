@@ -12,10 +12,11 @@ export function docMatchesQuery(
   query: string,
   loweredNote?: string,
 ): boolean {
-  if (cleanDocName(doc.name).toLowerCase().includes(query)) return true;
-  if ((doc.note_title || '').toLowerCase().includes(query)) return true;
-  if ((doc.tag || '').toLowerCase().includes(query)) return true;
-  if (loweredNote && loweredNote.includes(query)) return true;
+  const q = query.toLowerCase();
+  if (cleanDocName(doc.name).toLowerCase().includes(q)) return true;
+  if ((doc.note_title || '').toLowerCase().includes(q)) return true;
+  if ((doc.tag || '').toLowerCase().includes(q)) return true;
+  if (loweredNote && loweredNote.includes(q)) return true;
   return false;
 }
 

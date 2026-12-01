@@ -98,3 +98,48 @@ async def test_app_settings_roundtrip(test_db):
     await db.set_settings({"user_name": "Updated User"})
     assert (await db.get_all_settings())["user_name"] == "Updated User"
 
+
+async def test_update_workspace_noop_returns_existing_with_docs(test_db):
+    db = test_db
+    ws, doc = await _make_doc(db, note_title="Paper A")
+    res = await db.update_workspace(ws)
+    assert res is not None
+    assert res["id"] == ws
+    assert [d["id"] for d in res["docs"]] == [doc]
+    assert await db.update_workspace("ws_missing") is None
+
+
+async def test_create_chat_populates_origin_title(test_db):
+    db = test_db
+    _, doc = await _make_doc(db, note_title="Attention Is All You Need")
+    chat = await db.create_chat(title="New chat", document_id=doc)
+    assert chat["origin_title"] == "Attention Is All You Need"
+
+
+async def test_search_all_escapes_like_wildcards(test_db):
+    db = test_db
+    ws, _ = await _make_doc(db, note_title="100% Accuracy")
+    await db.create_document(
+        _uid("doc"), ws, "other.pdf", note_title="Plain Title", tag="G",
+        file_path=None, page_count=1, extracted_text="", doc_type="pdf",
+    )
+    results = await db.search_all("100%")
+    assert len(results) == 1
+    assert results[0]["note_title"] == "100% Accuracy"
+
+
+async def test_ensure_chat_schema_null_doc_id_is_idempotent(test_db):
+    db = test_db
+    async with db.get_db() as conn:
+        await conn.execute(
+            "INSERT INTO chat_messages (chat_id, document_id, role, content, created_at) VALUES (NULL, NULL, 'user', 'orphan', 1.0)"
+        )
+        await conn.commit()
+    await db.init_db()
+    chats_after_first = await db.list_chats()
+    assert len(chats_after_first) == 1
+    # Second init_db must NOT create a duplicate Imported chat.
+    await db.init_db()
+    chats_after_second = await db.list_chats()
+    assert len(chats_after_second) == 1
+

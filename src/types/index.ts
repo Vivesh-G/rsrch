@@ -2,7 +2,7 @@ export interface DocumentItem {
   id: string;
   workspace_id: string;
   name: string;
-  note_title?: string;
+  note_title?: string | null;
   tag: string;
   bookmarked: boolean;
   added_at: number;
@@ -57,6 +57,8 @@ export interface ChatMessage {
   created_at: number;
   /** Persisted with the message — survives chat-history reload. */
   cited_pages?: number[];
+  code_patch?: string | null;
+  action_type?: string | null;
 }
 
 export interface ChatSession {
@@ -83,5 +85,24 @@ export interface AppSettings {
   editor_font_size: number;
   editor_word_wrap?: boolean;
   editor_line_numbers?: boolean;
+}
+
+export interface HealthResponse {
+  status: string;
+  version: string;
+  tectonic_available: boolean;
+  db_ok: boolean;
+  default_model?: string;
+}
+
+export interface SearchResultItem {
+  id: string;
+  workspace_id: string;
+  name: string;
+  note_title?: string | null;
+  tag?: string;
+  doc_type?: 'pdf' | 'latex';
+  snippet?: string | null;
+  match_type?: string;
 }
 

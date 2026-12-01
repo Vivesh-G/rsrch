@@ -47,7 +47,7 @@ def resolve_ai_config(
         temperature = DEFAULT_AI_TEMPERATURE
 
     persona = stored.get("ai_persona", DEFAULT_AI_PERSONA)
-    user_name = stored.get("user_name", DEFAULT_USER_NAME)
+    user_name = (stored.get("user_name") or "").strip() or DEFAULT_USER_NAME
     affiliation = stored.get("user_affiliation", DEFAULT_USER_AFFILIATION)
 
     return ResolvedAIConfig(
@@ -62,8 +62,9 @@ def resolve_ai_config(
 
 def get_dspy_lm(config: ResolvedAIConfig) -> dspy.LM:
     """Create a configured DSPy LM using the resolved Gemini settings."""
+    lm_model = config.model if "/" in config.model else f"gemini/{config.model}"
     return dspy.LM(
-        model=f"gemini/{config.model}",
+        model=lm_model,
         api_key=config.api_key,
         temperature=config.temperature,
     )

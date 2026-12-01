@@ -316,6 +316,7 @@ const dedupeTransfers = (items: unknown[]): unknown[] => {
 
 const HighlightRestorer: React.FC<{ docId: string }> = ({ docId }) => {
   const { provides: annotationCapability } = useAnnotationCapability();
+  const ready = !!annotationCapability;
 
   // Keep a stable ref to the capability so callbacks always use the latest
   // without being listed as effect dependencies (its identity can change on
@@ -331,7 +332,7 @@ const HighlightRestorer: React.FC<{ docId: string }> = ({ docId }) => {
   // runs or how the saved payload was produced.
   const importedRef = useRef<string | null>(null);
   useEffect(() => {
-    if (!annotationCapability || importedRef.current === docId) return;
+    if (!ready || importedRef.current === docId) return;
     let cancelled = false;
     let saved: unknown[] | null = null;
     try {
@@ -417,9 +418,10 @@ const HighlightRestorer: React.FC<{ docId: string }> = ({ docId }) => {
       clearTimeout(t);
     };
     // NOTE: annotationCapability intentionally excluded — its identity changes
-    // on registry updates, which would cancel the deferred import.
+    // on registry updates, which would cancel the deferred import. We gate on
+    // `ready` (!!annotationCapability) so restore runs once initialized.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [docId]);
+  }, [ready, docId]);
 
   // Persist on every annotation change.
   // Subscribe at the capability (global) level so the subscription is stable
@@ -507,16 +509,36 @@ const SelectionMenu: React.FC<{
 
   const handleGoToBlock = () => {
     try {
+      const scope = selection?.forDocument(documentId);
       const domSelection = window.getSelection();
       if (domSelection && domSelection.rangeCount > 0) {
         const range = domSelection.getRangeAt(0);
         const rect = range.getBoundingClientRect();
         if (emitInverseSyncFromPoint(documentId, range.startContainer, rect.left, rect.top)) {
-          selection?.forDocument(documentId)?.clear();
-        } else {
-          console.warn('Go to Block: selection is outside a PDF page layer');
+          scope?.clear();
+          return;
         }
       }
+
+      // Fallback to EmbedPDF selection capability when native DOM selection
+      // is absent or outside the page layer (e.g. canvas/overlay selection).
+      const formatted = scope?.getFormattedSelection?.() ?? [];
+      const first = formatted[0];
+      const bounding = (first?.rect ?? first?.segmentRects?.[0]) as any;
+      if (first && bounding) {
+        const x = bounding.origin?.x ?? bounding.left ?? bounding.x ?? 0;
+        const y = bounding.origin?.y ?? bounding.top ?? bounding.y ?? 0;
+        emitEvent('inverse-sync', {
+          docId: documentId,
+          page: first.pageIndex + 1,
+          x,
+          y,
+        });
+        scope?.clear();
+        return;
+      }
+
+      console.warn('Go to Block: selection is outside a PDF page layer');
     } catch (err) {
       console.warn('handleGoToBlock failed:', err);
     }
@@ -524,19 +546,25 @@ const SelectionMenu: React.FC<{
 
   const handleHighlight = () => {
     try {
+      if (!annotationApi || typeof annotationApi.createAnnotation !== 'function') {
+        onToast('Highlight unavailable — annotation engine not ready');
+        return;
+      }
       const scope = selection?.forDocument(documentId);
       const formatted = scope?.getFormattedSelection() ?? [];
       if (!scope || formatted.length === 0) return;
       scope.getSelectedText().wait(
         (lines: string[]) => {
           const text = (lines || []).join(' ').trim();
+          let createdCount = 0;
+          const highlightedPages = new Set<number>();
           for (const f of formatted) {
             const bounding =
               f.rect ??
               (f.segmentRects?.[0] as any);
             if (!bounding) continue;
             try {
-              (annotationApi as any)?.createAnnotation?.(f.pageIndex, {
+              annotationApi.createAnnotation(f.pageIndex, {
                 id: `hl_${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`,
                 type: PdfAnnotationSubtype.HIGHLIGHT,
                 pageIndex: f.pageIndex,
@@ -546,17 +574,25 @@ const SelectionMenu: React.FC<{
                 opacity: 1,
                 strokeColor: '#FACC15',
               });
+              createdCount++;
+              highlightedPages.add(f.pageIndex + 1);
             } catch (err) {
               console.warn('createAnnotation failed:', err);
             }
           }
-          
+
+          if (createdCount === 0) {
+            onToast('Failed to create highlight');
+            return;
+          }
+
           awaitTask((annotationApi as any)?.commit?.()).catch(console.error);
 
+          const pages = Array.from(highlightedPages);
           onToast(
-            formatted.length === 1
-              ? `Highlighted text on Page ${formatted[0].pageIndex + 1}`
-              : `Highlighted across ${formatted.length} pages`,
+            pages.length === 1
+              ? `Highlighted text on Page ${pages[0]}`
+              : `Highlighted across ${pages.length} pages`,
           );
           scope.clear();
         },
@@ -564,6 +600,7 @@ const SelectionMenu: React.FC<{
       );
     } catch (err) {
       console.warn('Highlight failed:', err);
+      onToast('Failed to create highlight');
     }
   };
 
@@ -773,6 +810,7 @@ const LoadedViewer: React.FC<DocViewerProps & ViewerReloadRefs> = ({
 
     const unsubRect = onEvent('scroll-to-rect', (detail) => {
       if (!detail || !detail.page || detail.page < 1) return;
+      if (detail.docId && detail.docId !== docId) return;
       try {
         scrollApi?.scrollToPage({ pageNumber: detail.page, behavior: 'smooth' });
       } catch {
@@ -785,7 +823,7 @@ const LoadedViewer: React.FC<DocViewerProps & ViewerReloadRefs> = ({
       unsubPage();
       unsubRect();
     };
-  }, [scrollApi]);
+  }, [scrollApi, docId]);
 
   if (!doc) return null;
   const displayTitle = getDocDisplayName(doc);
@@ -820,8 +858,11 @@ const LoadedViewer: React.FC<DocViewerProps & ViewerReloadRefs> = ({
   };
 
   const togglePresent = () => {
-    if (document.fullscreenElement) document.exitFullscreen?.();
-    else docViewRef.current?.requestFullscreen?.();
+    if (document.fullscreenElement) {
+      document.exitFullscreen?.().catch(() => {});
+    } else {
+      docViewRef.current?.requestFullscreen?.().catch(() => {});
+    }
   };
 
   // Stable page renderer: Scroller receives this per page, so an inline
@@ -860,11 +901,11 @@ const LoadedViewer: React.FC<DocViewerProps & ViewerReloadRefs> = ({
         </div>
       );
     },
-    [doc?.id, tintMode, onAddToNote, showToast]
+    [doc?.id, doc?.doc_type, tintMode, onAddToNote, showToast]
   );
 
   return (
-    <div id="docView" className="doc-view" ref={docViewRef}>
+    <div className="doc-view" ref={docViewRef}>
       <div className="viewer-toolbar">
         <div className="viewer-toolbar-left" style={{ display: 'flex', alignItems: 'center', gap: '6px', minWidth: 0, flexShrink: 1, overflow: 'hidden' }}>
           {dragHandle && <span className="drag-handle-wrapper" style={{ flexShrink: 0 }}>{dragHandle}</span>}
@@ -912,7 +953,21 @@ const LoadedViewer: React.FC<DocViewerProps & ViewerReloadRefs> = ({
 
           <div className="zoom-ctrl">
             <button className="icon-btn small" id="zoomOut" onClick={() => zoomApi?.zoomOut()} title="Zoom out" aria-label="Zoom out" type="button">−</button>
-            <span id="zoomLabel" onClick={() => zoomApi?.requestZoom(1 as any)} title="Click to reset zoom (100%)" style={{ cursor: 'pointer' }}>
+            <span
+              id="zoomLabel"
+              role="button"
+              tabIndex={0}
+              aria-label="Reset zoom to 100%"
+              onClick={() => zoomApi?.requestZoom(1 as any)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' || e.key === ' ') {
+                  e.preventDefault();
+                  zoomApi?.requestZoom(1 as any);
+                }
+              }}
+              title="Click to reset zoom (100%)"
+              style={{ cursor: 'pointer' }}
+            >
               {Math.round(zoom * 100)}%
             </span>
             <button className="icon-btn small" id="zoomIn" onClick={() => zoomApi?.zoomIn()} title="Zoom in" aria-label="Zoom in" type="button">+</button>
@@ -932,9 +987,11 @@ const LoadedViewer: React.FC<DocViewerProps & ViewerReloadRefs> = ({
           <button className="icon-btn small" id="presentBtn" title={isFullscreen ? 'Exit fullscreen' : 'Fullscreen presentation'} aria-label={isFullscreen ? 'Exit fullscreen' : 'Enter fullscreen'} onClick={togglePresent} type="button">
             {isFullscreen ? <IconMinimize size={14} /> : <IconMaximize size={14} />}
           </button>
-          <button className="icon-btn small tool-delete" id="deleteDocBtn" title={`Delete "${displayTitle}"`} aria-label={`Delete "${displayTitle}"`} onClick={() => onDeleteDoc?.(doc.id)} type="button">
-            <IconTrash size={13} />
-          </button>
+          {onDeleteDoc && (
+            <button className="icon-btn small tool-delete" id="deleteDocBtn" title={`Delete "${displayTitle}"`} aria-label={`Delete "${displayTitle}"`} onClick={() => onDeleteDoc(doc.id)} type="button">
+              <IconTrash size={13} />
+            </button>
+          )}
           {onClose && (
             <button
               className="icon-btn small panel-close-btn"
@@ -955,10 +1012,17 @@ const LoadedViewer: React.FC<DocViewerProps & ViewerReloadRefs> = ({
         id="viewerBody"
         onDragEnter={(e) => { if (!hasFileDrag(e)) return; e.preventDefault(); setIsDraggingOver(true); }}
         onDragOver={(e) => { if (!hasFileDrag(e)) return; e.preventDefault(); setIsDraggingOver(true); }}
-        onDragLeave={(e) => { e.preventDefault(); setIsDraggingOver(false); }}
+        onDragLeave={(e) => {
+          e.preventDefault();
+          if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+            setIsDraggingOver(false);
+          }
+        }}
         onDrop={(e) => { e.preventDefault(); setIsDraggingOver(false); if (e.dataTransfer.files?.length) onDropFiles(e.dataTransfer.files); }}
         onDoubleClick={(e) => {
-          emitInverseSyncFromPoint(doc.id, e.target as Node, e.clientX, e.clientY);
+          if (isLatexDoc(doc)) {
+            emitInverseSyncFromPoint(doc.id, e.target as Node, e.clientX, e.clientY);
+          }
         }}
       >
         <HighlightRestorer docId={doc.id} />
@@ -1038,9 +1102,35 @@ const InnerViewer: React.FC<DocViewerProps> = (props) => {
               </>
             )}
             {isError && (
-              <div className="viewer-body">
-                <div className="pdf-loading-spinner"><span>Failed to load PDF</span></div>
-              </div>
+              <>
+                <div className="viewer-toolbar">
+                  <div className="file-name" title={`Source: ${doc.name}`}>
+                    {isLatexDoc(doc) ? (
+                      <IconLatex size={13} className="viewer-doc-icon" />
+                    ) : (
+                      <IconDoc size={13} className="viewer-doc-icon" />
+                    )}
+                    <span className="name-text">{displayTitle}</span>
+                  </div>
+                  {props.onClose && (
+                    <div className="tool-ctrl">
+                      <button
+                        className="icon-btn small panel-close-btn"
+                        id="closeViewerErrorBtn"
+                        title="Close PDF viewer (move to right sidebar)"
+                        aria-label="Close PDF viewer panel"
+                        onClick={props.onClose}
+                        type="button"
+                      >
+                        <IconClose size={13} />
+                      </button>
+                    </div>
+                  )}
+                </div>
+                <div className="viewer-body">
+                  <div className="pdf-loading-spinner"><span>Failed to load PDF</span></div>
+                </div>
+              </>
             )}
             {isLoaded && (
               <LoadedViewer

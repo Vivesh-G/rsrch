@@ -16,34 +16,34 @@ export const STORAGE_KEYS = {
   pdfHighlights: (docId: string) => `rsrch-pdf-highlights-${docId}`,
 } as const;
 
-const LEGACY_KEY_MAP: Record<string, string> = {
-  'rsrch-theme': 'rschr-theme',
-  'rsrch-ws': 'rschr-ws',
-  'rsrch-doc': 'rschr-doc',
-  'rsrch-sidecol': 'rschr-sidecol',
-  'rsrch-sidebar-w': 'rschr-sidew',
-  'rsrch-right-sidecol': 'rschr-right-sidecol',
-  'rsrch-panel-order': 'rschr-panel-order',
-  'rsrch-chat-id': 'rschr-chat-id',
+const LEGACY_KEY_MAP: Record<string, string[]> = {
+  'rsrch-theme': ['rschr-theme'],
+  'rsrch-ws': ['rschr-ws'],
+  'rsrch-doc': ['rschr-doc'],
+  'rsrch-sidecol': ['rschr-sidecol'],
+  'rsrch-sidebar-w': ['rschr-sidew'],
+  'rsrch-right-sidecol': ['rschr-right-sidecol'],
+  'rsrch-panel-order': ['rschr-panel-order'],
+  'rsrch-chat-id': ['rschr-chat-id'],
 };
 
-function getLegacyKey(key: string): string | undefined {
+function getLegacyKeys(key: string): string[] {
   if (key in LEGACY_KEY_MAP) return LEGACY_KEY_MAP[key];
   if (key.startsWith('rsrch-page-')) {
-    return `rshr-page-${key.slice('rsrch-page-'.length)}`;
+    const suffix = key.slice('rsrch-page-'.length);
+    return [`rschr-page-${suffix}`, `rshr-page-${suffix}`];
   }
   if (key.startsWith('rsrch-') && key.endsWith('-open')) {
-    return `rschr-${key.slice('rsrch-'.length)}`;
+    return [`rschr-${key.slice('rsrch-'.length)}`];
   }
-  return undefined;
+  return [];
 }
 
 export function readRawStored(key: string): string | null {
   try {
     const val = localStorage.getItem(key);
     if (val !== null) return val;
-    const legacyKey = getLegacyKey(key);
-    if (legacyKey) {
+    for (const legacyKey of getLegacyKeys(key)) {
       const legacyVal = localStorage.getItem(legacyKey);
       if (legacyVal !== null) {
         localStorage.setItem(key, legacyVal);
@@ -68,8 +68,9 @@ export function writeRawStored(key: string, value: string): void {
 export function removeStored(key: string): void {
   try {
     localStorage.removeItem(key);
-    const legacyKey = getLegacyKey(key);
-    if (legacyKey) localStorage.removeItem(legacyKey);
+    for (const legacyKey of getLegacyKeys(key)) {
+      localStorage.removeItem(legacyKey);
+    }
   } catch {
     // ignore
   }

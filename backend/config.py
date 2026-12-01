@@ -30,12 +30,14 @@ from pathlib import Path
 from dotenv import load_dotenv
 
 
-def _backend_dir() -> Path:
-    return Path(__file__).resolve().parent
-
-
 def _is_frozen() -> bool:
     return bool(getattr(sys, "frozen", False))
+
+
+def _backend_dir() -> Path:
+    if _is_frozen():
+        return Path(sys.executable).resolve().parent
+    return Path(__file__).resolve().parent
 
 
 # The ONE dotenv load + ONE .config parse in the whole backend.
@@ -71,11 +73,14 @@ def _raw(name: str, default: str) -> str:
     return default
 
 
-def _get_int(name: str, default: int) -> int:
+def _get_int(name: str, default: int, min_val: int = 1, max_val: int | None = None) -> int:
     try:
-        return int(_raw(name, str(default)).strip())
+        val = int(_raw(name, str(default)).strip())
     except (TypeError, ValueError):
         return default
+    if val < min_val or (max_val is not None and val > max_val):
+        return default
+    return val
 
 
 def _get_str(name: str, default: str) -> str:
@@ -125,9 +130,6 @@ DEFAULT_AUTO_COMPILE_DELAY = 1500
 DEFAULT_EDITOR_FONT_SIZE = 13
 DEFAULT_EDITOR_WORD_WRAP = True
 DEFAULT_EDITOR_LINE_NUMBERS = True
-MAX_NOTE_CHARS = 200_000
-CHAT_MAX_DOCS = 6
-CHAT_MAX_WORKSPACES = 2
 
 
 @dataclass(frozen=True)
@@ -138,8 +140,11 @@ class Settings:
     max_upload_bytes: int = field(
         default_factory=lambda: _get_int("MAX_UPLOAD_MB", 50) * 1024 * 1024
     )
+    max_note_chars: int = field(
+        default_factory=lambda: _get_int("MAX_NOTE_CHARS", 200_000)
+    )
     max_extracted_chars: int = field(
-        default_factory=lambda: _get_int("MAX_EXTRACTED_CHARS", MAX_NOTE_CHARS)
+        default_factory=lambda: _get_int("MAX_EXTRACTED_CHARS", 200_000)
     )
     chat_context_chars: int = field(
         default_factory=lambda: _get_int("CHAT_CONTEXT_CHARS", 30_000)
@@ -156,14 +161,26 @@ class Settings:
     chat_rate_window_s: float = field(
         default_factory=lambda: float(_get_int("CHAT_RATE_WINDOW_S", 60))
     )
+    chat_max_docs: int = field(
+        default_factory=lambda: _get_int("CHAT_MAX_DOCS", 6)
+    )
+    chat_max_workspaces: int = field(
+        default_factory=lambda: _get_int("CHAT_MAX_WORKSPACES", 2)
+    )
     gemini_model: str = field(
-        default_factory=lambda: _get_str("GEMINI_MODEL", "gemini-3.5-flash-lite")
+        default_factory=lambda: _get_str("GEMINI_MODEL", "gemini-2.5-flash-lite")
     )
     gemini_api_key: str = field(
         default_factory=lambda: _raw("GEMINI_API_KEY", "").strip()
     )
 
-    # --- LaTeX build cache bounds ---
+    # --- LaTeX build cache & compiler bounds ---
+    compile_concurrency: int = field(
+        default_factory=lambda: _get_int("COMPILE_CONCURRENCY", 2)
+    )
+    compile_timeout_s: float = field(
+        default_factory=lambda: float(_get_int("COMPILE_TIMEOUT_S", 45))
+    )
     latex_max_builds_per_doc: int = field(
         default_factory=lambda: _get_int("LATEX_MAX_BUILDS_PER_DOC", 3)
     )
@@ -175,6 +192,12 @@ class Settings:
     )
 
     # --- HTTP ---
+    host: str = field(
+        default_factory=lambda: _get_str("HOST", "127.0.0.1")
+    )
+    port: int = field(
+        default_factory=lambda: _get_int("PORT", 8000, min_val=1, max_val=65535)
+    )
     cors_origins: tuple[str, ...] = field(
         default_factory=lambda: _get_csv(
             "CORS_ORIGINS", "http://localhost:5173,http://127.0.0.1:5173"
@@ -221,3 +244,8 @@ class Settings:
 
 # The singleton. Import this; never re-instantiate or mutate.
 settings = Settings()
+
+# Backward-compatible module-level aliases derived from frozen settings.
+MAX_NOTE_CHARS = settings.max_note_chars
+CHAT_MAX_DOCS = settings.chat_max_docs
+CHAT_MAX_WORKSPACES = settings.chat_max_workspaces

@@ -65,8 +65,12 @@ function getCursorTooltip(state: EditorState): Tooltip | null {
       icon.setAttribute('stroke-width', '2.5');
       icon.setAttribute('stroke-linecap', 'round');
       icon.setAttribute('stroke-linejoin', 'round');
-      icon.innerHTML =
-        '<path d="m12 3-1.912 5.813a2 2 0 0 1-1.275 1.275L3 12l5.813 1.912a2 2 0 0 1 1.275 1.275L12 21l1.912-5.813a2 2 0 0 1 1.275-1.275L21 12l-5.813-1.912a2 2 0 0 1-1.275-1.275L12 3Z"/>';
+      const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+      path.setAttribute(
+        'd',
+        'm12 3-1.912 5.813a2 2 0 0 1-1.275 1.275L3 12l5.813 1.912a2 2 0 0 1 1.275 1.275L12 21l1.912-5.813a2 2 0 0 1 1.275-1.275L21 12l-5.813-1.912a2 2 0 0 1-1.275-1.275L12 3Z',
+      );
+      icon.appendChild(path);
 
       const label = document.createElement('span');
       label.textContent = 'Ask AI';
@@ -97,6 +101,44 @@ function getCursorTooltip(state: EditorState): Tooltip | null {
   };
 }
 
+function escapeLatexCaption(text: string): string {
+  return text
+    .replace(/\\/g, '\\textbackslash{}')
+    .replace(/([&%$#_{}])/g, '\\$1')
+    .replace(/~/g, '\\textasciitilde{}')
+    .replace(/\^/g, '\\textasciicircum{}');
+}
+
+function extractBibField(entry: string, field: string): string | null {
+  const re = new RegExp(`\\b${field}\\s*=\\s*`, 'i');
+  const m = re.exec(entry);
+  if (!m) return null;
+  let i = m.index + m[0].length;
+  const ch = entry[i];
+  if (ch === '{') {
+    let depth = 1;
+    const start = i + 1;
+    i++;
+    while (i < entry.length && depth > 0) {
+      if (entry[i] === '{' && entry[i - 1] !== '\\') depth++;
+      else if (entry[i] === '}' && entry[i - 1] !== '\\') depth--;
+      i++;
+    }
+    return entry.slice(start, Math.max(start, i - 1)).replace(/\s+/g, ' ').trim();
+  }
+  if (ch === '"') {
+    const start = i + 1;
+    i++;
+    while (i < entry.length) {
+      if (entry[i] === '"' && entry[i - 1] !== '\\') break;
+      i++;
+    }
+    return entry.slice(start, i).replace(/\s+/g, ' ').trim();
+  }
+  const bare = entry.slice(i).match(/^([^,\s}]+)/);
+  return bare ? bare[1].trim() : null;
+}
+
 interface CodeMirrorLatexEditorProps {
   docId: string;
   workspaceId: string;
@@ -104,6 +146,7 @@ interface CodeMirrorLatexEditorProps {
   onChange: (content: string) => void;
   onManualSave?: (content: string) => void;
   onWordCountChange?: (count: number) => void;
+  getLatestContentRef?: React.MutableRefObject<(() => string) | null>;
   wordWrap?: boolean;
   lineNumbers?: boolean;
 }
@@ -115,6 +158,7 @@ export const CodeMirrorLatexEditor: React.FC<CodeMirrorLatexEditorProps> = ({
   onChange,
   onManualSave,
   onWordCountChange,
+  getLatestContentRef,
   wordWrap = true,
   lineNumbers: showLineNumbers = true,
 }) => {
@@ -133,9 +177,25 @@ export const CodeMirrorLatexEditor: React.FC<CodeMirrorLatexEditorProps> = ({
   onWordCountRef.current = onWordCountChange;
   const lineNumbersCompartmentRef = useRef(new Compartment());
   const wordWrapCompartmentRef = useRef(new Compartment());
+  const historyCompartmentRef = useRef(new Compartment());
 
   const [activeErrors, setActiveErrors] = useState<CompileDiagnostic[]>([]);
+  const [activeErrorIndex, setActiveErrorIndex] = useState(0);
   const diagnosticsRef = useRef<any[]>([]);
+
+  useEffect(() => {
+    if (!getLatestContentRef) return;
+    getLatestContentRef.current = () => {
+      if (debounceTimerRef.current) {
+        clearTimeout(debounceTimerRef.current);
+        debounceTimerRef.current = null;
+      }
+      return viewRef.current ? viewRef.current.state.doc.toString() : content;
+    };
+    return () => {
+      getLatestContentRef.current = null;
+    };
+  }, [getLatestContentRef, content]);
 
   // Slash commands popup state
   const [slashMenu, setSlashMenu] = useState<{
@@ -159,43 +219,49 @@ export const CodeMirrorLatexEditor: React.FC<CodeMirrorLatexEditorProps> = ({
   const [bibEntries, setBibEntries] = useState<{key: string, title: string, author: string, year: string}[]>([]);
   
   useEffect(() => {
-    if (!workspaceId) return;
+    if (!workspaceId) {
+      setBibEntries([]);
+      return;
+    }
+    let cancelled = false;
     const fetchBib = async () => {
       try {
-        const content = await api.getBibtex(workspaceId);
-        if (!content) {
+        const bibContent = await api.getBibtex(workspaceId);
+        if (cancelled) return;
+        if (!bibContent) {
           setBibEntries([]);
           return;
         }
 
-        const entries = [];
-        const regex = /@\w+\s*{\s*([^,]+),/g;
-        let match;
-        while ((match = regex.exec(content)) !== null) {
-          const key = match[1].trim();
-          const nextAt = content.indexOf('@', match.index + 1);
-          const entryContent = nextAt === -1 ? content.slice(match.index) : content.slice(match.index, nextAt);
-          
-          // Allow matching curly braces or quotes, handles newlines
-          const titleMatch = entryContent.match(/title\s*=\s*[{"]([^}"]*)[}"]/i);
-          const authorMatch = entryContent.match(/author\s*=\s*[{"]([^}"]*)[}"]/i);
-          const yearMatch = entryContent.match(/year\s*=\s*[{"]?(\d+)[}"]?/i);
-          
+        const rawEntries = bibContent.split(/^\s*@/m).slice(1);
+        const entries: { key: string; title: string; author: string; year: string }[] = [];
+        for (const raw of rawEntries) {
+          const headerMatch = raw.match(/^\w+\s*\{\s*([^,\s]+)\s*,/);
+          if (!headerMatch) continue;
+          const key = headerMatch[1].trim();
+          const title = extractBibField(raw, 'title') || 'Unknown Title';
+          const author = extractBibField(raw, 'author') || 'Unknown Author';
+          const yearRaw = extractBibField(raw, 'year') || '';
+          const yearMatch = yearRaw.match(/\d{4}/);
           entries.push({
             key,
-            title: titleMatch ? titleMatch[1].replace(/\s+/g, ' ') : 'Unknown Title',
-            author: authorMatch ? authorMatch[1].replace(/\s+/g, ' ') : 'Unknown Author',
-            year: yearMatch ? yearMatch[1] : '',
+            title,
+            author,
+            year: yearMatch ? yearMatch[0] : yearRaw,
           });
         }
-        setBibEntries(entries);
+        if (!cancelled) setBibEntries(entries);
       } catch (e) {
-        console.error('Failed to parse bibtex for autocomplete', e);
+        if (!cancelled) console.error('Failed to parse bibtex for autocomplete', e);
       }
     };
     fetchBib();
 
-    return onEvent('bibtex-updated', fetchBib);
+    const unsub = onEvent('bibtex-updated', fetchBib);
+    return () => {
+      cancelled = true;
+      unsub();
+    };
   }, [workspaceId]);
 
   useEffect(() => {
@@ -459,20 +525,31 @@ export const CodeMirrorLatexEditor: React.FC<CodeMirrorLatexEditorProps> = ({
           },
           drop: (e, view) => {
             if (e.dataTransfer && e.dataTransfer.files.length > 0) {
-              const file = e.dataTransfer.files[0];
-              if (file.type.startsWith('image/') || file.name.endsWith('.pdf')) {
+              const files = Array.from(e.dataTransfer.files).filter(
+                (file) => file.type.startsWith('image/') || file.name.toLowerCase().endsWith('.pdf')
+              );
+              if (files.length > 0) {
                 e.preventDefault();
-                const pos = view.posAtCoords({ x: e.clientX, y: e.clientY });
-                if (pos !== null) {
-                  api.uploadWorkspaceAssets(workspaceIdRef.current, [file]).catch((err) =>
-                    console.error('Drop upload failed', err)
-                  );
-
-                  // Insert template
-                  const template = `\\begin{figure}[htbp]\n  \\centering\n  \\includegraphics[width=\\linewidth]{figures/${file.name}}\n  \\caption{${file.name}}\n\\end{figure}\n`;
-                  view.dispatch({ changes: { from: pos, insert: template } });
-                  return true;
-                }
+                const pos = view.posAtCoords({ x: e.clientX, y: e.clientY }) ?? view.state.selection.main.head;
+                const targetWorkspaceId = workspaceIdRef.current;
+                const targetDocId = docIdRef.current;
+                (async () => {
+                  try {
+                    await api.uploadWorkspaceAssets(targetWorkspaceId, files);
+                    if (viewRef.current !== view || docIdRef.current !== targetDocId) return;
+                    const templates = files
+                      .map((file) => {
+                        const caption = escapeLatexCaption(file.name);
+                        return `\\begin{figure}[htbp]\n  \\centering\n  \\includegraphics[width=\\linewidth]{figures/${file.name}}\n  \\caption{${caption}}\n\\end{figure}\n`;
+                      })
+                      .join('\n');
+                    const insertPos = Math.min(pos, view.state.doc.length);
+                    view.dispatch({ changes: { from: insertPos, insert: templates } });
+                  } catch (err) {
+                    console.error('Drop upload failed', err);
+                  }
+                })();
+                return true;
               }
             }
             return false;
@@ -484,16 +561,22 @@ export const CodeMirrorLatexEditor: React.FC<CodeMirrorLatexEditorProps> = ({
               const word = context.matchBefore(/\\cite[a-z]*\{[^}]*/);
               if (!word) return null;
               if (word.from === word.to && !context.explicit) return null;
-              
+
+              const lastBrace = word.text.lastIndexOf('{');
+              const lastComma = word.text.lastIndexOf(',');
+              const sepIdx = Math.max(lastBrace, lastComma);
+              const afterSep = word.text.slice(sepIdx + 1);
+              const leadingWs = afterSep.length - afterSep.trimStart().length;
+
               const options = bibEntriesRef.current.map(entry => ({
                 label: entry.key,
                 type: 'text',
                 detail: entry.year ? `(${entry.year})` : '',
                 info: `${entry.title}\n${entry.author}`,
               }));
-              
+
               return {
-                from: word.from + word.text.lastIndexOf('{') + 1,
+                from: word.from + sepIdx + 1 + leadingWs,
                 options,
                 validFor: /^[\w.-]*$/
               };
@@ -505,7 +588,7 @@ export const CodeMirrorLatexEditor: React.FC<CodeMirrorLatexEditorProps> = ({
         ),
         wordWrapCompartmentRef.current.of(wordWrap ? EditorView.lineWrapping : []),
         highlightActiveLine(),
-        history(),
+        historyCompartmentRef.current.of(history()),
         drawSelection(),
         dropCursor(),
         slashMenuKeymap,
@@ -613,6 +696,11 @@ export const CodeMirrorLatexEditor: React.FC<CodeMirrorLatexEditorProps> = ({
     });
     viewRef.current = view;
 
+    // Emit initial word count on mount
+    const initialWords = countWords(content);
+    lastWordCountRef.current = initialWords;
+    onWordCountRef.current?.(initialWords);
+
     const handleScroll = () => {
       if (slashMenuRef.current.open && viewRef.current) {
         const sel = viewRef.current.state.selection.main;
@@ -666,14 +754,25 @@ export const CodeMirrorLatexEditor: React.FC<CodeMirrorLatexEditorProps> = ({
     if (!view) return;
     const currentDoc = view.state.doc.toString();
     if (docIdRef.current !== docId) {
+      if (debounceTimerRef.current) {
+        clearTimeout(debounceTimerRef.current);
+        debounceTimerRef.current = null;
+      }
       docIdRef.current = docId;
       setActiveErrors([]);
+      setActiveErrorIndex(0);
       diagnosticsRef.current = [];
-      if (currentDoc !== content) {
-        view.dispatch({
-          changes: { from: 0, to: currentDoc.length, insert: content },
-        });
-      }
+      // Reset history compartment while replacing doc so Ctrl+Z cannot undo into previous doc
+      view.dispatch({
+        changes: currentDoc !== content ? { from: 0, to: currentDoc.length, insert: content } : undefined,
+        effects: historyCompartmentRef.current.reconfigure([]),
+      });
+      view.dispatch({
+        effects: historyCompartmentRef.current.reconfigure(history()),
+      });
+      const words = countWords(content);
+      lastWordCountRef.current = words;
+      onWordCountRef.current?.(words);
       try {
         view.dispatch(setDiagnostics(view.state, []));
       } catch {}
@@ -725,6 +824,7 @@ export const CodeMirrorLatexEditor: React.FC<CodeMirrorLatexEditorProps> = ({
         const doc = view.state.doc;
         const rawErrors = detail.errors || [];
         setActiveErrors(rawErrors);
+        setActiveErrorIndex(0);
 
         const seenDiags = new Set<string>();
         const cmDiagnostics: any[] = [];
@@ -755,6 +855,7 @@ export const CodeMirrorLatexEditor: React.FC<CodeMirrorLatexEditorProps> = ({
     const unsubCompiled = onEvent('latex-compiled', (detail) => {
       if (detail && detail.docId === docId && viewRef.current) {
         setActiveErrors([]);
+        setActiveErrorIndex(0);
         diagnosticsRef.current = [];
         try {
           viewRef.current.dispatch(setDiagnostics(viewRef.current.state, []));
@@ -768,21 +869,25 @@ export const CodeMirrorLatexEditor: React.FC<CodeMirrorLatexEditorProps> = ({
     };
   }, [docId]);
 
-  const askAiFix = useCallback((message: string, line: number) => {
+  const askAiFix = useCallback((message: string, line?: number | null) => {
     if (!message || !viewRef.current) return;
     const doc = viewRef.current.state.doc;
-    const ctxStart = Math.max(1, line - 12);
-    const ctxEnd = Math.min(doc.lines, line + 12);
+    const targetLine = line && line >= 1 ? line : 1;
+    const ctxStart = Math.max(1, targetLine - 12);
+    const ctxEnd = Math.min(doc.lines, targetLine + 12);
     const startFrom = ctxStart >= 1 && ctxStart <= doc.lines ? doc.line(ctxStart).from : 0;
     const endTo = ctxEnd >= 1 && ctxEnd <= doc.lines ? doc.line(ctxEnd).to : doc.length;
     const contextText = doc.sliceString(startFrom, endTo);
+    const locationLine = line
+      ? `The error is on line ${line} of ${doc.lines}. Source around it:`
+      : `Source snippet (lines ${ctxStart}–${ctxEnd} of ${doc.lines}):`;
     emitEvent('chat-send', {
       message: [
         '/fix Here is a Tectonic LaTeX error:',
         '',
         message,
         '',
-        `The error is on line ${line} of ${doc.lines}. Source around it:`,
+        locationLine,
         '',
         '```latex',
         contextText,
@@ -829,79 +934,111 @@ export const CodeMirrorLatexEditor: React.FC<CodeMirrorLatexEditorProps> = ({
         containerRef={menuContainerRef}
       />
 
-      {activeErrors.length > 0 && (
-        <div
-          className="cm-compile-error-bar"
-          style={{
-            backgroundColor: 'var(--surface-subtle)',
-            borderTop: '1px solid var(--danger)',
-            padding: '8px 14px',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'space-between',
-            fontSize: '12px',
-            fontFamily: 'var(--font-sans)',
-            color: 'var(--text-primary)',
-            boxShadow: 'var(--shadow-md)',
-            zIndex: 10,
-            flexShrink: 0,
-          }}
-        >
-          <div style={{ display: 'flex', alignItems: 'center', gap: '8px', overflow: 'hidden' }}>
-            <span
-              style={{
-                backgroundColor: activeErrors[0].severity === 'warning' ? 'rgba(234, 179, 8, 0.12)' : 'rgba(239, 68, 68, 0.12)',
-                color: activeErrors[0].severity === 'warning' ? '#ca8a04' : '#ef4444',
-                border: `1px solid ${activeErrors[0].severity === 'warning' ? 'rgba(234, 179, 8, 0.28)' : 'rgba(239, 68, 68, 0.28)'}`,
-                borderRadius: 'var(--radius-sm)',
-                padding: '2px 7px',
-                fontWeight: 600,
-                fontSize: '11px',
-                flexShrink: 0,
-              }}
-            >
-              {activeErrors[0].severity === 'warning' ? 'Warning' : 'Build Error'}
-            </span>
-            <span style={{ fontWeight: 600, flexShrink: 0 }}>
-              {activeErrors[0].line ? `Line ${activeErrors[0].line}:` : ''}
-            </span>
-            <span
-              title={activeErrors[0].message}
-              style={{
-                textOverflow: 'ellipsis',
-                overflow: 'hidden',
-                whiteSpace: 'nowrap',
-              }}
-            >
-              {activeErrors[0].message}
-            </span>
-            {activeErrors.length > 1 && (
-              <span style={{ color: 'var(--text-tertiary)', fontSize: '11px', flexShrink: 0 }}>
-                (+{activeErrors.length - 1} more)
-              </span>
-            )}
-          </div>
-          {activeErrors[0].line && (
-            <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexShrink: 0 }}>
-              <button
-                type="button"
-                className="latex-error-btn"
-                onClick={() => handleJumpToError(activeErrors[0].line)}
+      {activeErrors.length > 0 && (() => {
+        const errIdx = Math.min(activeErrorIndex, activeErrors.length - 1);
+        const currentError = activeErrors[errIdx];
+        if (!currentError) return null;
+        return (
+          <div
+            className="cm-compile-error-bar"
+            style={{
+              backgroundColor: 'var(--surface-subtle)',
+              borderTop: '1px solid var(--danger)',
+              padding: '8px 14px',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: '8px',
+              fontSize: '12px',
+              fontFamily: 'var(--font-sans)',
+              color: 'var(--text-primary)',
+              boxShadow: 'var(--shadow-md)',
+              zIndex: 10,
+              flexShrink: 0,
+            }}
+          >
+            <div style={{ display: 'flex', alignItems: 'center', gap: '8px', overflow: 'hidden', minWidth: 0 }}>
+              <span
+                style={{
+                  backgroundColor: currentError.severity === 'warning' ? 'rgba(234, 179, 8, 0.12)' : 'rgba(239, 68, 68, 0.12)',
+                  color: currentError.severity === 'warning' ? '#ca8a04' : '#ef4444',
+                  border: `1px solid ${currentError.severity === 'warning' ? 'rgba(234, 179, 8, 0.28)' : 'rgba(239, 68, 68, 0.28)'}`,
+                  borderRadius: 'var(--radius-sm)',
+                  padding: '2px 7px',
+                  fontWeight: 600,
+                  fontSize: '11px',
+                  flexShrink: 0,
+                }}
               >
-                Jump to line
-              </button>
+                {currentError.severity === 'warning' ? 'Warning' : 'Build Error'}
+              </span>
+              {currentError.line ? (
+                <span style={{ fontWeight: 600, flexShrink: 0 }}>
+                  Line {currentError.line}:
+                </span>
+              ) : null}
+              <span
+                title={currentError.message}
+                style={{
+                  textOverflow: 'ellipsis',
+                  overflow: 'hidden',
+                  whiteSpace: 'nowrap',
+                }}
+              >
+                {currentError.message}
+              </span>
+              {activeErrors.length > 1 && (
+                <div style={{ display: 'inline-flex', alignItems: 'center', gap: '4px', flexShrink: 0 }}>
+                  <button
+                    type="button"
+                    className="latex-error-btn"
+                    aria-label="Previous compile error"
+                    title="Previous error"
+                    onClick={() =>
+                      setActiveErrorIndex((prev) => (prev - 1 + activeErrors.length) % activeErrors.length)
+                    }
+                    style={{ padding: '1px 5px' }}
+                  >
+                    ‹
+                  </button>
+                  <span style={{ color: 'var(--text-tertiary)', fontSize: '11px' }}>
+                    {errIdx + 1}/{activeErrors.length}
+                  </span>
+                  <button
+                    type="button"
+                    className="latex-error-btn"
+                    aria-label="Next compile error"
+                    title="Next error"
+                    onClick={() => setActiveErrorIndex((prev) => (prev + 1) % activeErrors.length)}
+                    style={{ padding: '1px 5px' }}
+                  >
+                    ›
+                  </button>
+                </div>
+              )}
+            </div>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexShrink: 0 }}>
+              {currentError.line ? (
+                <button
+                  type="button"
+                  className="latex-error-btn"
+                  onClick={() => handleJumpToError(currentError.line)}
+                >
+                  Jump to line
+                </button>
+              ) : null}
               <button
                 type="button"
                 className="latex-error-btn primary"
-                onClick={() => askAiFix(activeErrors[0].message, activeErrors[0].line || 1)}
+                onClick={() => askAiFix(currentError.message, currentError.line)}
               >
                 <IconSparkles size={12} />
                 <span>Fix with AI</span>
               </button>
             </div>
-          )}
-        </div>
-      )}
+          </div>
+        );
+      })()}
     </div>
   );
 };

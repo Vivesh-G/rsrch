@@ -1,22 +1,29 @@
 import re
 
 _ENV_TOKEN_RE = re.compile(r'\\(begin|end)\{([^}]+)\}')
-# LaTeX comments run to end of line; braces inside them are not structural.
-_COMMENT_RE = re.compile(r'(?<!\\)%[^\n]*')
-_ESCAPED_BRACE_RE = re.compile(r'\\[{}]')
+# Verbatim blocks can contain arbitrary unbalanced braces / TeX syntax.
+_VERBATIM_ENV_RE = re.compile(r'\\begin\{verbatim\*?\}.*?\\end\{verbatim\*?\}', re.DOTALL)
+_VERB_CMD_RE = re.compile(r'\\verb\*?(?P<delim>[^\s\n]).*?(?P=delim)')
+# LaTeX comments start at a `%` preceded by an even number of backslashes
+# (0, 2, 4, ...), preserving escaped `\%` while stripping `\\% comment`.
+_COMMENT_RE = re.compile(r'(?<!\\)((?:\\\\)*)%[^\n]*')
 
 
 def has_balanced_environments(latex_code: str) -> bool:
-    """
-    Checks if LaTeX environments (\\begin{...} and \\end{...}) and brackets are balanced.
-    Returns True if balanced, False otherwise.
+    """Check whether LaTeX environments (``\\begin{...}`` / ``\\end{...}``) and
+    curly braces ``{ }`` are balanced.
 
-    LaTeX comments (`% ...`) are stripped before counting braces so an unbalanced
-    brace in a comment does not fail an otherwise valid document.
+    Verbatim blocks (``verbatim`` / ``\\verb``) and LaTeX comments (``% ...``
+    preceded by an even number of backslashes) are stripped before checking,
+    and escaped braces (``\\{`` / ``\\}``) are ignored while accounting for
+    escaped backslashes (``\\\\}``).
     """
-    uncommented = _COMMENT_RE.sub("", latex_code or "")
+    text = latex_code or ""
+    text = _VERBATIM_ENV_RE.sub("", text)
+    text = _VERB_CMD_RE.sub("", text)
+    uncommented = _COMMENT_RE.sub(r"\1", text)
 
-    # --- Environments (comments ignored; they can contain stray \begin/\end) ---
+    # --- Environments (comments & verbatim ignored) ---
     stack: list[str] = []
 
     for match in _ENV_TOKEN_RE.finditer(uncommented):
@@ -30,17 +37,21 @@ def has_balanced_environments(latex_code: str) -> bool:
     if stack:
         return False  # Unmatched \begin
 
-    # --- Braces ---
-    # Ignore escaped braces \{ and \} before counting.
-    clean_code = _ESCAPED_BRACE_RE.sub("", uncommented)
-
+    # --- Braces (count unescaped '{' and '}', handling even/odd backslashes) ---
     brace_count = 0
-    for char in clean_code:
-        if char == '{':
-            brace_count += 1
-        elif char == '}':
-            brace_count -= 1
-            if brace_count < 0:
-                return False
+    backslashes = 0
+    for char in uncommented:
+        if char == '\\':
+            backslashes += 1
+            continue
+        escaped = (backslashes % 2) == 1
+        backslashes = 0
+        if not escaped:
+            if char == '{':
+                brace_count += 1
+            elif char == '}':
+                brace_count -= 1
+                if brace_count < 0:
+                    return False
 
     return brace_count == 0

@@ -7,6 +7,8 @@ export interface InverseSyncPayload {
   y: number;
   fx?: number;
   fy?: number;
+  pageWidth?: number;
+  pageHeight?: number;
 }
 
 interface AppEventMap {

@@ -46,7 +46,7 @@ export const LATEX_SLASH_COMMANDS: LatexSlashCommand[] = [
     description: 'Centered figure with caption & label',
     badge: 'FIG',
     keywords: ['fig', 'figure', 'image', 'picture', 'graphic', 'include'],
-    template: '\\begin{figure}[htbp]\n\t\\centering\n\t\\includegraphics[width=0.8\\textwidth]{${1:image.png}}\n\t\\caption{${2:Caption}}\n\t\\label{fig:${3:label}}\n\\end{figure}',
+    template: '\\begin{figure}[htbp]\n\t\\centering\n\t\\includegraphics[width=0.8\\textwidth]{figures/${1:image.png}}\n\t\\caption{${2:Caption}}\n\t\\label{fig:${3:label}}\n\\end{figure}',
   },
   {
     id: 'env',

@@ -33,12 +33,37 @@ export class ErrorBoundary extends React.Component<ErrorBoundaryProps, ErrorBoun
     }
   }
 
+  handleReset = (): void => {
+    this.setState({ error: null });
+  };
+
   render(): React.ReactNode {
     if (this.state.error) {
       return (
         this.props.fallback ?? (
-          <div className="pdf-loading-spinner">
+          <div
+            className="error-boundary-fallback"
+            role="alert"
+            style={{
+              display: 'flex',
+              flexDirection: 'column',
+              alignItems: 'center',
+              justifyContent: 'center',
+              gap: '12px',
+              padding: '32px 20px',
+              height: '100%',
+              textAlign: 'center',
+              color: 'var(--text-secondary)',
+            }}
+          >
             <span>Something went wrong loading this view.</span>
+            <button
+              type="button"
+              className="modal-btn secondary"
+              onClick={this.handleReset}
+            >
+              Try again
+            </button>
           </div>
         )
       );
