@@ -19,7 +19,7 @@ async def async_client(tmp_path, monkeypatch):
         dataclasses.replace(
             ai_config.app_settings,
             gemini_api_key="",
-            gemini_model="gemini-2.5-flash-lite",
+            gemini_model="gemini-3.5-flash-lite",
         ),
     )
     await database.init_db()
@@ -33,7 +33,7 @@ async def test_get_settings_defaults(async_client):
     assert res.status_code == 200
     data = res.json()
     assert data["user_name"] == "Researcher"
-    assert data["gemini_model"] == "gemini-2.5-flash-lite"
+    assert data["gemini_model"] == "gemini-3.5-flash-lite"
     assert data["gemini_api_key_set"] is False
     assert data["gemini_api_key_masked"] == ""
 

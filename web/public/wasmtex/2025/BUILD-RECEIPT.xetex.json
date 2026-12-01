@@ -1,0 +1,182 @@
+{
+  "schemaVersion": 2,
+  "buildId": "dfe178a93ab51fe906e1d2dd0cdedca61ed9bd25d3f3af7ecc7f8a62ddc8e6ef",
+  "texliveYear": "2025",
+  "family": "xetex",
+  "sourceRevision": "4a149249975a5d0b50781730d116f9175ec5455f",
+  "texliveSourceCommit": "143f1723353b20202645f241db429b080a8adcdf",
+  "mirror": {
+    "revision": "2025-2e1df8aa17d29d66",
+    "provenanceSha256": "12e0d8e5d0fa84a3f1ce9d9905f1661474f7c46c81f35eb3400498f33babdd0c",
+    "url": "https://texlive.corca.ai/snapshots/2025-2e1df8aa17d29d66/2025/"
+  },
+  "toolchain": {
+    "emscriptenVersion": "3.1.46",
+    "emscriptenCommit": "19607820c447a13fd8d0b7680c56148427d6e1b8",
+    "dockerImage": "emscripten/emsdk:3.1.46@sha256:2491bc4bf6caf8c41993660822341bc72759cb577363dfe0781f0a2d05f7d357"
+  },
+  "files": [
+    {
+      "name": "wasmtex-dvipdfm.js",
+      "bytes": 86824,
+      "sha256": "7544b3deee749bc7a5d23a02eb12f35e4c799af1989cdfd1a56d6905ba334555"
+    },
+    {
+      "name": "wasmtex-dvipdfm.wasm",
+      "bytes": 834531,
+      "sha256": "929716652966091f3c914f3d9fd17d6df5fd2cc039dd0ee730f6581def1278f3"
+    },
+    {
+      "name": "wasmtex-dvipdfm.worker.js",
+      "bytes": 23948,
+      "sha256": "aacf3e27ce0cdf47aeebbde57f6259a8a605c99d099a90418557336ba50714d9"
+    },
+    {
+      "name": "wasmtex-xetex-resolver-evidence.js",
+      "bytes": 589,
+      "sha256": "f42ab09591de3108ac07635f060cc1fca27571f62a852edf5e6307515b83b728"
+    },
+    {
+      "name": "wasmtex-xetex.fmt.gz",
+      "bytes": 3903130,
+      "sha256": "258e48b659a8bff856137085635995395a837463031f01699b6c98d19f25e360"
+    },
+    {
+      "name": "wasmtex-xetex.js",
+      "bytes": 109067,
+      "sha256": "f2c168ccf311711d26b3e176da5c8867e66c1a93ff74d56fb09bf506f5f04b46"
+    },
+    {
+      "name": "wasmtex-xetex.wasm",
+      "bytes": 3412772,
+      "sha256": "687b032ff1104968e322d5ca2468495dcb928b7916c13ecb7f1d089d1be2f558"
+    },
+    {
+      "name": "wasmtex-xetex.worker.js",
+      "bytes": 22261,
+      "sha256": "ef245a85e2295bf36b2c6559a75a562282fa2f55cb0dd39551284e9a31fcf7d6"
+    }
+  ],
+  "generationReceipts": {
+    "engine": {
+      "schemaVersion": 1,
+      "buildId": "50bb6f8d31cf661cd3e404fd3ecc6165b52a88884c29c977d8e0f2b8af83e4fe",
+      "texliveYear": "2025",
+      "family": "xetex",
+      "sourceRevision": "4a149249975a5d0b50781730d116f9175ec5455f",
+      "texliveSourceCommit": "143f1723353b20202645f241db429b080a8adcdf",
+      "mirror": {
+        "revision": "2025-2e1df8aa17d29d66",
+        "provenanceSha256": "12e0d8e5d0fa84a3f1ce9d9905f1661474f7c46c81f35eb3400498f33babdd0c",
+        "url": "https://texlive.corca.ai/snapshots/2025-2e1df8aa17d29d66/2025/"
+      },
+      "toolchain": {
+        "emscriptenVersion": "3.1.46",
+        "emscriptenCommit": "19607820c447a13fd8d0b7680c56148427d6e1b8",
+        "dockerImage": "emscripten/emsdk:3.1.46@sha256:2491bc4bf6caf8c41993660822341bc72759cb577363dfe0781f0a2d05f7d357"
+      },
+      "files": [
+        {
+          "name": "wasmtex-dvipdfm.js",
+          "bytes": 86824,
+          "sha256": "7544b3deee749bc7a5d23a02eb12f35e4c799af1989cdfd1a56d6905ba334555"
+        },
+        {
+          "name": "wasmtex-dvipdfm.wasm",
+          "bytes": 834531,
+          "sha256": "929716652966091f3c914f3d9fd17d6df5fd2cc039dd0ee730f6581def1278f3"
+        },
+        {
+          "name": "wasmtex-dvipdfm.worker.js",
+          "bytes": 23948,
+          "sha256": "aacf3e27ce0cdf47aeebbde57f6259a8a605c99d099a90418557336ba50714d9"
+        },
+        {
+          "name": "wasmtex-xetex-resolver-evidence.js",
+          "bytes": 589,
+          "sha256": "f42ab09591de3108ac07635f060cc1fca27571f62a852edf5e6307515b83b728"
+        },
+        {
+          "name": "wasmtex-xetex.fmt.gz",
+          "bytes": 3901417,
+          "sha256": "742b5abdbc346c2372ad09fb29d7435941774140fcb1a56379eb11f05c593d74"
+        },
+        {
+          "name": "wasmtex-xetex.js",
+          "bytes": 109067,
+          "sha256": "f2c168ccf311711d26b3e176da5c8867e66c1a93ff74d56fb09bf506f5f04b46"
+        },
+        {
+          "name": "wasmtex-xetex.wasm",
+          "bytes": 3412772,
+          "sha256": "687b032ff1104968e322d5ca2468495dcb928b7916c13ecb7f1d089d1be2f558"
+        },
+        {
+          "name": "wasmtex-xetex.worker.js",
+          "bytes": 22261,
+          "sha256": "ef245a85e2295bf36b2c6559a75a562282fa2f55cb0dd39551284e9a31fcf7d6"
+        }
+      ]
+    },
+    "formats": {
+      "schemaVersion": 1,
+      "buildId": "ec3cb0e70dad131a720bb6363fb1b2b7d76bd2e861f5b6318f9573e712450268",
+      "texliveYear": "2025",
+      "family": "xetex",
+      "sourceRevision": "0dddc924cc6e69bd2a4b4630e02efe414f84515e",
+      "texliveSourceCommit": "143f1723353b20202645f241db429b080a8adcdf",
+      "mirror": {
+        "revision": "2025-0d3fc73b65e39905",
+        "provenanceSha256": "f43c385400b1f5ecdc8708ee73519ddcd618a13d649dccfde86ceea6f3534697",
+        "url": "https://texlive.corca.ai/snapshots/2025-0d3fc73b65e39905/2025/"
+      },
+      "toolchain": {
+        "emscriptenVersion": "3.1.46",
+        "emscriptenCommit": "19607820c447a13fd8d0b7680c56148427d6e1b8",
+        "dockerImage": "emscripten/emsdk:3.1.46@sha256:2491bc4bf6caf8c41993660822341bc72759cb577363dfe0781f0a2d05f7d357"
+      },
+      "files": [
+        {
+          "name": "wasmtex-dvipdfm.js",
+          "bytes": 86724,
+          "sha256": "d781e79dfc02d40b9a2ce11cfa8178a1376623cafe74c48751f1ab331ced1d65"
+        },
+        {
+          "name": "wasmtex-dvipdfm.wasm",
+          "bytes": 831819,
+          "sha256": "46ff1aa179c32760b16db1a2a2e64e1f4e95e0b4a34fdb1a9efcc503e0dad318"
+        },
+        {
+          "name": "wasmtex-dvipdfm.worker.js",
+          "bytes": 14758,
+          "sha256": "f2e0d9eb3b273cfcbba78e5b0d4ae6768509c818499818229497a01121548548"
+        },
+        {
+          "name": "wasmtex-xetex-resolver-evidence.js",
+          "bytes": 589,
+          "sha256": "f42ab09591de3108ac07635f060cc1fca27571f62a852edf5e6307515b83b728"
+        },
+        {
+          "name": "wasmtex-xetex.fmt.gz",
+          "bytes": 3903130,
+          "sha256": "258e48b659a8bff856137085635995395a837463031f01699b6c98d19f25e360"
+        },
+        {
+          "name": "wasmtex-xetex.js",
+          "bytes": 107070,
+          "sha256": "f8d03b13b64f5b0fa302bff04bab09edbf6438971bb9a929c89e6a871273ec45"
+        },
+        {
+          "name": "wasmtex-xetex.wasm",
+          "bytes": 3411963,
+          "sha256": "7155add531c36ea73fc56af38cc083761d30026be385e8d2110500600e4a6deb"
+        },
+        {
+          "name": "wasmtex-xetex.worker.js",
+          "bytes": 15040,
+          "sha256": "5880ff256b3a05dee9f298e026dd6f94bd9db7ae55573ccede844b33c7aba530"
+        }
+      ]
+    }
+  }
+}

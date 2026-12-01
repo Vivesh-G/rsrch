@@ -1,0 +1,299 @@
+// Synchronous Worker lookups cannot reliably report intermediate byte progress.
+// Keep a bounded timeout there; the host reserves one shared retry allowance.
+;(function () {
+  var remaining = 0
+  var budgeted = false
+  var sequence = 0
+  var post = self.postMessage.bind(self)
+
+  self.addEventListener('message', function (event) {
+    var value = event.data && event.data.assetRetryBudget
+    if (Number.isInteger(value) && value >= 0 && value <= 8) {
+      remaining = value
+      budgeted = true
+    }
+  })
+
+  self.postMessage = function (message, transfer) {
+    if (budgeted && message && typeof message === 'object' && 'result' in message) {
+      message.assetRetriesRemaining = remaining
+      remaining = 0
+      budgeted = false
+    }
+    if (transfer === undefined) post(message)
+    else post(message, transfer)
+  }
+
+  self.wasmtexDownloadAsset = function (url, asset) {
+    if (typeof asset === 'number') asset = asset === 10 ? 'format' :
+      [3, 4, 32, 33, 36, 47].indexOf(asset) !== -1 ? 'font' :
+      [6, 7, 26].indexOf(asset) !== -1 ? 'package' : 'data'
+    var id = ++sequence
+    var retries = 0
+    var bytes = 0
+    function emit(phase, failure, status) {
+      var event = {
+        cmd: 'assetdownload', requestId: id, asset: asset, phase: phase,
+        receivedBytes: bytes, lastByteAgeMs: bytes ? 0 : null, retryCount: retries,
+      }
+      if (failure) event.failure = failure
+      if (status) event.status = status
+      post(event)
+    }
+    while (true) {
+      bytes = 0
+      emit('start')
+      var xhr = new XMLHttpRequest()
+      var failure = null
+      var status = 0
+      try {
+        xhr.open('GET', url, false)
+        xhr.responseType = 'arraybuffer'
+        xhr.timeout = 150000
+        xhr.send()
+        status = xhr.status
+        bytes = xhr.response ? xhr.response.byteLength || 0 : 0
+        if (status === 200) {
+          var type = xhr.getResponseHeader('content-type') || ''
+          if (/text\/html/i.test(type)) failure = 'invalid'
+          else {
+            emit('end')
+            return xhr
+          }
+        } else if (status === 404) {
+          emit('end', 'http', status)
+          return xhr
+        } else failure = status ? 'http' : 'network'
+      } catch (error) {
+        failure = error && error.name === 'TimeoutError' ? 'stalled' : 'network'
+      }
+      var retryable = failure === 'network' || failure === 'stalled' ||
+        (failure === 'http' && (status === 408 || status === 429 || status >= 500))
+      if (retryable && retries < 3 && remaining > 0) {
+        remaining--
+        retries++
+        emit('retry', failure, status)
+        continue
+      }
+      emit('end', failure, status)
+      var error = new Error('TeX asset download failed: ' + failure + (status ? ' (' + status + ')' : ''))
+      error.name = 'AssetDownloadError'
+      error.failure = failure
+      if (status) error.status = status
+      throw error
+    }
+  }
+})()
+/*
+ * makeindex-worker.js — authored Web Worker controller for makeindex WASM (#101).
+ *
+ * Same shape as bibtex-worker.js: own glue, the kpse_find_file hook for
+ * the (optional) -s style `.ist` lookup, heap snapshot/restore for warm reruns.
+ * makeindex reads <base>.idx from MEMFS and writes <base>.ind + <base>.ilg.
+ */
+"use strict";
+
+var TEXCACHEROOT = "/tex";
+var WORKROOT = "/work";
+
+var texlive200_cache = {};
+var texlive404_cache = {};
+
+var Module = self.Module = {};
+if (self.__wasmtexWasmBinary) Module["wasmBinary"] = self.__wasmtexWasmBinary;
+
+Module["print"] = function(a) {
+  self.memlog += a + "\n";
+};
+
+Module["printErr"] = function(a) {
+  self.memlog += a + "\n";
+};
+
+Module["preRun"] = function() {
+  FS.mkdir(TEXCACHEROOT);
+  FS.mkdir(WORKROOT);
+  FS.chdir(WORKROOT);
+};
+
+Module["postRun"] = function() {
+  self.initmem = dumpHeapMemory();
+  self.postMessage({ "result": "ok" });
+};
+
+Module["noExitRuntime"] = true;
+
+self.memlog = "";
+self.texlive_endpoint = "";
+self.mainfile = "main";
+
+function dumpHeapMemory() {
+  return new Uint8Array(wasmMemory.buffer).slice();
+}
+
+function restoreHeapMemory() {
+  var dst = new Uint8Array(wasmMemory.buffer);
+  dst.set(self.initmem);
+  if (dst.length > self.initmem.length) {
+    dst.fill(0, self.initmem.length);
+  }
+}
+
+function allocateString(str) {
+  var encoder = new TextEncoder();
+  var bytes = encoder.encode(str);
+  var ptr = _malloc(bytes.length + 1);
+  var heap = new Uint8Array(wasmMemory.buffer);
+  heap.set(bytes, ptr);
+  heap[ptr + bytes.length] = 0;
+  return ptr;
+}
+
+// kpse hook — only exercised when the document passes a custom `-s style.ist`.
+// The common `\printindex` (default style) reads/writes purely local files.
+function kpse_find_file_impl(nameptr, format, _mustexist) {
+  var reqname = UTF8ToString(nameptr);
+  if (reqname.startsWith("*") || reqname.startsWith("&")) {
+    reqname = reqname.substring(1);
+  }
+  if (reqname.includes("/")) return 0;
+
+  // PRIORITY 1: Local VFS
+  try {
+    var localPath = WORKROOT + "/" + reqname;
+    if (FS.analyzePath(localPath).exists) {
+      return allocateString(localPath);
+    }
+  } catch (e) {}
+
+  var cacheKey = format + "/" + reqname;
+  if (texlive200_cache[cacheKey]) return allocateString(texlive200_cache[cacheKey]);
+  if (texlive404_cache[cacheKey]) return 0;
+
+  function tryFetch(name) {
+    var url = self.texlive_endpoint + "pdftex/" + format + "/" + name;
+    self.postMessage({ "cmd": "downloading", "file": name });
+    return self.wasmtexDownloadAsset(url, format);
+  }
+
+  var xhr = tryFetch(reqname);
+  // Some object stores answer a missing key with 403 (not 404); retry the bare name.
+  if (xhr && xhr.status === 404 && reqname.includes(".")) {
+    var bare = reqname.substring(0, reqname.lastIndexOf("."));
+    var retryXhr = tryFetch(bare);
+    if (retryXhr && retryXhr.status === 200) { xhr = retryXhr; reqname = bare; }
+  }
+
+  if (xhr && xhr.status === 200) {
+    var data = new Uint8Array(xhr.response);
+    var savepath = TEXCACHEROOT + "/" + reqname;
+    FS.writeFile(savepath, data);
+    texlive200_cache[cacheKey] = savepath;
+    return allocateString(savepath);
+  }
+
+  texlive404_cache[cacheKey] = true;
+  return 0;
+}
+
+function writeTexmfCnf() {
+  var cnf = [
+    "INDEXSTYLE = .;" + TEXCACHEROOT + "//",
+    "TEXINPUTS = .;" + TEXCACHEROOT + "//",
+    ""
+  ].join("\n");
+  FS.writeFile(WORKROOT + "/texmf.cnf", cnf);
+}
+
+function compileMakeindexRoutine(job) {
+  self.memlog = "";
+  restoreHeapMemory();
+
+  var keys = Object.keys(FS.streams);
+  for (var i = 0; i < keys.length; i++) {
+    var fd = parseInt(keys[i]);
+    if (fd > 2 && FS.streams[fd]) {
+      try { FS.close(FS.streams[fd]); } catch (e) {}
+    }
+  }
+
+  writeTexmfCnf();
+  _setMainEntry(allocateString(self.mainfile));
+  if (job) {
+    _setMakeindexJob(
+      allocateString(job.input),
+      allocateString(job.output),
+      allocateString(job.style || ""),
+      allocateString(job.log || ""),
+      job.letterOrder ? 1 : 0
+    );
+  }
+
+  var status = 2;
+  try {
+    status = _compileMakeindex();
+  } catch (e) {
+    if (typeof ExitStatus !== "undefined" && e instanceof ExitStatus) {
+      status = e.status;
+    } else {
+      console.error("[makeindex] Crash: " + e);
+    }
+  }
+
+  self.postMessage({
+    "cmd": "compile",
+    "result": status <= 1 ? "ok" : "error",
+    "log": self.memlog
+  });
+}
+
+function readFileRoutine(url) {
+  try {
+    var data = FS.readFile(WORKROOT + "/" + url, { encoding: "utf8" });
+    self.postMessage({ "cmd": "readfile", "result": "ok", "data": data });
+  } catch (e) {
+    self.postMessage({ "cmd": "readfile", "result": "error", "data": null });
+  }
+}
+
+self["onmessage"] = function(ev) {
+  var data = ev.data;
+  var cmd = data["cmd"];
+
+  if (cmd === "compilemakeindex") {
+    self.mainfile = data.url || "main";
+    compileMakeindexRoutine(data.job);
+  } else if (cmd === "writefile") {
+    try {
+      FS.writeFile(WORKROOT + "/" + data.url, data.src);
+      self.postMessage({ "result": "ok", "cmd": "writefile" });
+    } catch (e) {
+      var parts = data.url.split("/");
+      var dir = WORKROOT;
+      for (var i = 0; i < parts.length - 1; i++) {
+        dir += "/" + parts[i];
+        try { FS.mkdir(dir); } catch (e2) {}
+      }
+      try {
+        FS.writeFile(WORKROOT + "/" + data.url, data.src);
+        self.postMessage({ "result": "ok", "cmd": "writefile" });
+      } catch (e3) {
+        self.postMessage({ "result": "failed", "cmd": "writefile" });
+      }
+    }
+  } else if (cmd === "mkdir") {
+    try {
+      FS.mkdir(WORKROOT + "/" + data.url);
+      self.postMessage({ "result": "ok", "cmd": "mkdir" });
+    } catch (e) {
+      self.postMessage({ "result": "failed", "cmd": "mkdir" });
+    }
+  } else if (cmd === "readfile") {
+    readFileRoutine(data.url);
+  } else if (cmd === "settexliveurl") {
+    self.texlive_endpoint = data.url;
+  }
+};
+
+self.kpse_find_file_impl = kpse_find_file_impl;
+importScripts("wasmtex-makeindex.js");

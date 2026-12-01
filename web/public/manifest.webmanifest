@@ -1,0 +1,9 @@
+{
+  "name": "Rsrch — Local-First Research Workspace",
+  "short_name": "Rsrch",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#111111",
+  "theme_color": "#111111",
+  "description": "Zero-backend SolidJS research workspace for PDFs, Markdown notes, LaTeX, and Gemini AI."
+}

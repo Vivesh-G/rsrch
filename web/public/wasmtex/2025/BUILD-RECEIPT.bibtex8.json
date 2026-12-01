@@ -1,0 +1,35 @@
+{
+  "schemaVersion": 1,
+  "buildId": "851b47c763302e9dd0edceea92a034fb431f98dc5606d991b395e83bbee654e4",
+  "texliveYear": "2025",
+  "family": "bibtex8",
+  "sourceRevision": "fe6dadb84af8881c5c685b528d39d9d3e38e9743",
+  "texliveSourceCommit": "143f1723353b20202645f241db429b080a8adcdf",
+  "mirror": {
+    "revision": "2025-2e1df8aa17d29d66",
+    "provenanceSha256": "12e0d8e5d0fa84a3f1ce9d9905f1661474f7c46c81f35eb3400498f33babdd0c",
+    "url": "https://texlive.corca.ai/snapshots/2025-2e1df8aa17d29d66/2025/"
+  },
+  "toolchain": {
+    "emscriptenVersion": "3.1.46",
+    "emscriptenCommit": "19607820c447a13fd8d0b7680c56148427d6e1b8",
+    "dockerImage": "emscripten/emsdk:3.1.46@sha256:2491bc4bf6caf8c41993660822341bc72759cb577363dfe0781f0a2d05f7d357"
+  },
+  "files": [
+    {
+      "name": "wasmtex-bibtex8.js",
+      "bytes": 79476,
+      "sha256": "ffd5029614868f153877117ed3a82d9189844137f06b0180b0135735b3d6edc9"
+    },
+    {
+      "name": "wasmtex-bibtex8.wasm",
+      "bytes": 222043,
+      "sha256": "0b6119c77becf17148c4b71ddd274f40dd721b2e26cfc9783e92f3a168a97ec6"
+    },
+    {
+      "name": "wasmtex-bibtex8.worker.js",
+      "bytes": 9271,
+      "sha256": "8ca3bc4371803ec0cb3467188ad405042946574b20aa10a544713ca3c7464fb6"
+    }
+  ]
+}

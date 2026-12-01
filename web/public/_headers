@@ -1,0 +1,5 @@
+# Static hosting headers for Cloudflare Pages
+# Note: COEP is intentionally omitted because WasmTex runs single-threaded WASM
+# and fetches TeX Live packages cross-origin from https://texlive.corca.ai/
+/wasmtex/*
+  Cache-Control: public, max-age=31536000, immutable

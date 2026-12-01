@@ -3,7 +3,7 @@ import type { AppSettings } from '../types';
 export const DEFAULT_SETTINGS: AppSettings = {
   user_name: 'Researcher',
   user_affiliation: '',
-  gemini_model: 'gemini-2.5-flash-lite',
+  gemini_model: 'gemini-3.5-flash-lite',
   gemini_api_key: '',
   gemini_api_key_set: false,
   gemini_api_key_masked: '',
@@ -32,10 +32,10 @@ export const MAX_SIDEBAR_WIDTH = 420;
 export const MIN_PANEL_WIDTH = 160;
 
 export const GEMINI_MODELS = [
-  { id: 'gemini-2.5-flash-lite', name: 'Gemini 2.5 Flash Lite', desc: 'Default · Ultra fast & lightweight (Free tier)' },
-  { id: 'gemini-2.5-flash', name: 'Gemini 2.5 Flash', desc: 'High-speed multimodal reasoning' },
-  { id: 'gemini-2.5-pro', name: 'Gemini 2.5 Pro', desc: 'Deep reasoning & complex synthesis' },
-  { id: 'gemini-2.0-flash', name: 'Gemini 2.0 Flash', desc: 'Fast general-purpose multimodal model' },
+  { id: 'gemini-3.5-flash-lite', name: 'Gemini 3.5 Flash Lite', desc: 'Default · 15 RPM / 500 RPD (Free tier)' },
+  { id: 'gemma-4-31b-it', name: 'Gemma 4 31B', desc: 'Open weights · 30 RPM / 14.4K RPD (Free tier)' },
+  { id: 'gemini-3.1-flash-lite', name: 'Gemini 3.1 Flash Lite', desc: 'Lightweight fast text model (Free tier)' },
+  { id: 'gemini-2.5-flash-lite', name: 'Gemini 2.5 Flash Lite', desc: 'Stable fallback · 10 RPM / 20 RPD (Free tier)' },
 ] as const;
 
 export const MAX_ATTACHED_DOCS = 6;

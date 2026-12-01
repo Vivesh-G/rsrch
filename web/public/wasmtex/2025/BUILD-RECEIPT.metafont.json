@@ -1,0 +1,25 @@
+{
+  "schemaVersion": 1,
+  "buildId": "b1fea4859609ec362196a89bf9137af469d4befa0c6dd3fad40ad4609cc83342",
+  "texliveYear": "2025",
+  "family": "metafont",
+  "sourceRevision": "a97db8a62ed86b118bcfcc8784b7752aa8e988ac",
+  "texliveSourceCommit": "143f1723353b20202645f241db429b080a8adcdf",
+  "mirror": {
+    "revision": "2025-2e1df8aa17d29d66",
+    "provenanceSha256": "12e0d8e5d0fa84a3f1ce9d9905f1661474f7c46c81f35eb3400498f33babdd0c",
+    "url": "https://texlive.corca.ai/snapshots/2025-2e1df8aa17d29d66/2025/"
+  },
+  "toolchain": {
+    "emscriptenVersion": "3.1.46",
+    "emscriptenCommit": "19607820c447a13fd8d0b7680c56148427d6e1b8",
+    "dockerImage": "emscripten/emsdk:3.1.46@sha256:2491bc4bf6caf8c41993660822341bc72759cb577363dfe0781f0a2d05f7d357"
+  },
+  "files": [
+    {
+      "name": "wasmtex-metafont.js",
+      "bytes": 973847,
+      "sha256": "47709a74e348cd1974d5e41a8cf940bec8ab7e10ce738b6c264cf35a000b1829"
+    }
+  ]
+}

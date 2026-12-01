@@ -70,7 +70,7 @@ def test_new_configurable_settings_and_default_model(fresh_config, monkeypatch):
         CHAT_MAX_DOCS="8",
         CHAT_MAX_WORKSPACES="3",
     )
-    assert reloaded.settings.gemini_model == "gemini-2.5-flash-lite"
+    assert reloaded.settings.gemini_model == "gemini-3.5-flash-lite"
     assert reloaded.settings.host == "0.0.0.0"
     assert reloaded.settings.port == 9001
     assert reloaded.settings.compile_concurrency == 4

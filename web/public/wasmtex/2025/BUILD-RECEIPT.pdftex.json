@@ -1,0 +1,182 @@
+{
+  "schemaVersion": 2,
+  "buildId": "b0f2c0ca3175b37ba8801a3560ee9a49c3f38aad4ba5445bc6e9b6d8ff39bf29",
+  "texliveYear": "2025",
+  "family": "pdftex",
+  "sourceRevision": "4a149249975a5d0b50781730d116f9175ec5455f",
+  "texliveSourceCommit": "143f1723353b20202645f241db429b080a8adcdf",
+  "mirror": {
+    "revision": "2025-2e1df8aa17d29d66",
+    "provenanceSha256": "12e0d8e5d0fa84a3f1ce9d9905f1661474f7c46c81f35eb3400498f33babdd0c",
+    "url": "https://texlive.corca.ai/snapshots/2025-2e1df8aa17d29d66/2025/"
+  },
+  "toolchain": {
+    "emscriptenVersion": "3.1.46",
+    "emscriptenCommit": "19607820c447a13fd8d0b7680c56148427d6e1b8",
+    "dockerImage": "emscripten/emsdk:3.1.46@sha256:2491bc4bf6caf8c41993660822341bc72759cb577363dfe0781f0a2d05f7d357"
+  },
+  "files": [
+    {
+      "name": "wasmtex-kpse-resolve.js",
+      "bytes": 3223,
+      "sha256": "0303650d65055961498677e0e109357b061873b86a063cb901800a2a84b4859d"
+    },
+    {
+      "name": "wasmtex-pdftex-checkpoint.js",
+      "bytes": 113911,
+      "sha256": "9e42c5727e92b9f588ea1f20eadc5c5e80e9e54ecc1cd8c37cd0bd96053e12b5"
+    },
+    {
+      "name": "wasmtex-pdftex-checkpoint.wasm",
+      "bytes": 2660178,
+      "sha256": "73d7f9047a3b212aa425771dce280d8cab5ee5031f9f3215dddccc6032d39938"
+    },
+    {
+      "name": "wasmtex-pdftex-resolver-evidence.js",
+      "bytes": 589,
+      "sha256": "f42ab09591de3108ac07635f060cc1fca27571f62a852edf5e6307515b83b728"
+    },
+    {
+      "name": "wasmtex-pdftex.fmt",
+      "bytes": 3633014,
+      "sha256": "2c84dce536ab2c15d1430225ed6f18a10ef3d191e9c1e528557772ac1a8bf8dc"
+    },
+    {
+      "name": "wasmtex-pdftex.js",
+      "bytes": 107362,
+      "sha256": "9775beefb3d81e75380e7fe1932e0f85bffae0fc88ff2e3b6d59879670402f1b"
+    },
+    {
+      "name": "wasmtex-pdftex.wasm",
+      "bytes": 1652519,
+      "sha256": "99e544a4f0334a3982ef5eba9a90c011a25a7d8aeafba050f9962f423e985e58"
+    },
+    {
+      "name": "wasmtex-pdftex.worker.js",
+      "bytes": 105120,
+      "sha256": "2bc9b5ef6f6c3b0e10314ff913c5c27a331622244e59ba24f907b3aaa88b94eb"
+    }
+  ],
+  "generationReceipts": {
+    "engine": {
+      "schemaVersion": 1,
+      "buildId": "1a3daf92431fad851eda0a24c346274f96366fd3c2539c8568b549314e850bf3",
+      "texliveYear": "2025",
+      "family": "pdftex",
+      "sourceRevision": "4a149249975a5d0b50781730d116f9175ec5455f",
+      "texliveSourceCommit": "143f1723353b20202645f241db429b080a8adcdf",
+      "mirror": {
+        "revision": "2025-2e1df8aa17d29d66",
+        "provenanceSha256": "12e0d8e5d0fa84a3f1ce9d9905f1661474f7c46c81f35eb3400498f33babdd0c",
+        "url": "https://texlive.corca.ai/snapshots/2025-2e1df8aa17d29d66/2025/"
+      },
+      "toolchain": {
+        "emscriptenVersion": "3.1.46",
+        "emscriptenCommit": "19607820c447a13fd8d0b7680c56148427d6e1b8",
+        "dockerImage": "emscripten/emsdk:3.1.46@sha256:2491bc4bf6caf8c41993660822341bc72759cb577363dfe0781f0a2d05f7d357"
+      },
+      "files": [
+        {
+          "name": "wasmtex-kpse-resolve.js",
+          "bytes": 3223,
+          "sha256": "0303650d65055961498677e0e109357b061873b86a063cb901800a2a84b4859d"
+        },
+        {
+          "name": "wasmtex-pdftex-checkpoint.js",
+          "bytes": 113911,
+          "sha256": "9e42c5727e92b9f588ea1f20eadc5c5e80e9e54ecc1cd8c37cd0bd96053e12b5"
+        },
+        {
+          "name": "wasmtex-pdftex-checkpoint.wasm",
+          "bytes": 2660178,
+          "sha256": "73d7f9047a3b212aa425771dce280d8cab5ee5031f9f3215dddccc6032d39938"
+        },
+        {
+          "name": "wasmtex-pdftex-resolver-evidence.js",
+          "bytes": 589,
+          "sha256": "f42ab09591de3108ac07635f060cc1fca27571f62a852edf5e6307515b83b728"
+        },
+        {
+          "name": "wasmtex-pdftex.fmt",
+          "bytes": 3633016,
+          "sha256": "b798579b027108d54b3295fd91919d3822dcc21bfdd3fb74088156bd4e6f5300"
+        },
+        {
+          "name": "wasmtex-pdftex.js",
+          "bytes": 107362,
+          "sha256": "9775beefb3d81e75380e7fe1932e0f85bffae0fc88ff2e3b6d59879670402f1b"
+        },
+        {
+          "name": "wasmtex-pdftex.wasm",
+          "bytes": 1652519,
+          "sha256": "99e544a4f0334a3982ef5eba9a90c011a25a7d8aeafba050f9962f423e985e58"
+        },
+        {
+          "name": "wasmtex-pdftex.worker.js",
+          "bytes": 105120,
+          "sha256": "2bc9b5ef6f6c3b0e10314ff913c5c27a331622244e59ba24f907b3aaa88b94eb"
+        }
+      ]
+    },
+    "formats": {
+      "schemaVersion": 1,
+      "buildId": "8201e8c592eb42b85f0daf39c301f6615bb4091bcfb048d9dd8d5d377ee5df8e",
+      "texliveYear": "2025",
+      "family": "pdftex",
+      "sourceRevision": "0dddc924cc6e69bd2a4b4630e02efe414f84515e",
+      "texliveSourceCommit": "143f1723353b20202645f241db429b080a8adcdf",
+      "mirror": {
+        "revision": "2025-0d3fc73b65e39905",
+        "provenanceSha256": "f43c385400b1f5ecdc8708ee73519ddcd618a13d649dccfde86ceea6f3534697",
+        "url": "https://texlive.corca.ai/snapshots/2025-0d3fc73b65e39905/2025/"
+      },
+      "toolchain": {
+        "emscriptenVersion": "3.1.46",
+        "emscriptenCommit": "19607820c447a13fd8d0b7680c56148427d6e1b8",
+        "dockerImage": "emscripten/emsdk:3.1.46@sha256:2491bc4bf6caf8c41993660822341bc72759cb577363dfe0781f0a2d05f7d357"
+      },
+      "files": [
+        {
+          "name": "wasmtex-kpse-resolve.js",
+          "bytes": 3223,
+          "sha256": "0303650d65055961498677e0e109357b061873b86a063cb901800a2a84b4859d"
+        },
+        {
+          "name": "wasmtex-pdftex-checkpoint.js",
+          "bytes": 111651,
+          "sha256": "7b234c8ef04fb59716487ef7f1fd56f0155488aff4d328a3b26e5f8de9decdef"
+        },
+        {
+          "name": "wasmtex-pdftex-checkpoint.wasm",
+          "bytes": 2660657,
+          "sha256": "6ec9bb1830f553f59ea7317e70dd98ed2350386ded559f109708f9220b156a5a"
+        },
+        {
+          "name": "wasmtex-pdftex-resolver-evidence.js",
+          "bytes": 589,
+          "sha256": "f42ab09591de3108ac07635f060cc1fca27571f62a852edf5e6307515b83b728"
+        },
+        {
+          "name": "wasmtex-pdftex.fmt",
+          "bytes": 3633014,
+          "sha256": "2c84dce536ab2c15d1430225ed6f18a10ef3d191e9c1e528557772ac1a8bf8dc"
+        },
+        {
+          "name": "wasmtex-pdftex.js",
+          "bytes": 105102,
+          "sha256": "80da7fce4ad7238271bd5b5c6a7a790fb4f6a527ea84e8193be2721e6646b3c1"
+        },
+        {
+          "name": "wasmtex-pdftex.wasm",
+          "bytes": 1652437,
+          "sha256": "59aaa6da71fec2a26f74b6eab30a07e2024b08a3c35e38e450d2bf495c498320"
+        },
+        {
+          "name": "wasmtex-pdftex.worker.js",
+          "bytes": 77849,
+          "sha256": "2bde4060a105d0e739c506a89ecfa765f0b5ffab8ec91a2577bf7e967b09c7fe"
+        }
+      ]
+    }
+  }
+}

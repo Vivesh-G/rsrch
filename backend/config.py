@@ -168,7 +168,7 @@ class Settings:
         default_factory=lambda: _get_int("CHAT_MAX_WORKSPACES", 2)
     )
     gemini_model: str = field(
-        default_factory=lambda: _get_str("GEMINI_MODEL", "gemini-2.5-flash-lite")
+        default_factory=lambda: _get_str("GEMINI_MODEL", "gemini-3.5-flash-lite")
     )
     gemini_api_key: str = field(
         default_factory=lambda: _raw("GEMINI_API_KEY", "").strip()
