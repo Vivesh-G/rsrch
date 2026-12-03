@@ -15,34 +15,28 @@ export function createNotesStore(driverFn: () => ClientStorageDriver = getDriver
     const [buildResults, setBuildResults] = createStore<Record<string, BuildResult | undefined>>({});
     const [pdfRevisions, setPdfRevisions] = createStore<Record<string, number>>({});
 
-    // Per-document debounce timers so fast doc switches never drop saves
     const timers = new Map<string, ReturnType<typeof setTimeout>>();
     const dirtyDocs = new Set<string>();
 
+    const clearTimer = (docId: string) => {
+      const t = timers.get(docId);
+      if (t) { clearTimeout(t); timers.delete(docId); }
+    };
+
     const loadNote = async (docId: string): Promise<string> => {
-      const record = await driverFn().getNote(docId);
-      const content = record?.content ?? '';
-      if (!dirtyDocs.has(docId)) {
-        setNotesByDoc(docId, content);
-      }
+      const content = (await driverFn().getNote(docId))?.content ?? '';
+      if (!dirtyDocs.has(docId)) setNotesByDoc(docId, content);
       return content;
     };
 
     const persistDocNow = async (docId: string): Promise<boolean> => {
-      const timer = timers.get(docId);
-      if (timer) {
-        clearTimeout(timer);
-        timers.delete(docId);
-      }
-      const content = notesByDoc[docId] ?? '';
+      clearTimer(docId);
       dirtyDocs.delete(docId);
       setSaveStatus('saving');
       try {
-        await driverFn().saveNote(docId, content);
+        await driverFn().saveNote(docId, notesByDoc[docId] ?? '');
         setSaveStatus('saved');
-        setLastSavedTime(
-          new Date().toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' }),
-        );
+        setLastSavedTime(new Date().toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' }));
         return true;
       } catch {
         setSaveStatus('error');
@@ -50,41 +44,27 @@ export function createNotesStore(driverFn: () => ClientStorageDriver = getDriver
       }
     };
 
-    const updateNote = (docId: string, content: string, debounceMs: number = 400) => {
+    const updateNote = (docId: string, content: string, debounceMs = 400) => {
       setNotesByDoc(docId, content);
       dirtyDocs.add(docId);
       setSaveStatus('saving');
-
-      const existing = timers.get(docId);
-      if (existing) clearTimeout(existing);
-
-      const handle = setTimeout(() => {
-        timers.delete(docId);
-        void persistDocNow(docId);
-      }, debounceMs);
-      timers.set(docId, handle);
+      clearTimer(docId);
+      timers.set(docId, setTimeout(() => { timers.delete(docId); void persistDocNow(docId); }, debounceMs));
     };
 
     const flushAllPending = async () => {
-      const pending = Array.from(dirtyDocs);
-      await Promise.all(pending.map((id) => persistDocNow(id)));
+      await Promise.all(Array.from(dirtyDocs, (id) => persistDocNow(id)));
     };
 
     const compileLatex = async (docId: string): Promise<BuildResult> => {
-      if (dirtyDocs.has(docId)) {
-        await persistDocNow(docId);
-      }
+      if (dirtyDocs.has(docId)) await persistDocNow(docId);
       setIsCompiling(true);
       try {
         const result = await driverFn().compileLatex(docId);
-        // Strip raw pdfBytes from reactive store — PDF lives in IndexedDB `pdf_blobs`
-        // (avoids duplicating multi-MB Uint8Arrays in Solid's store proxy).
-        const { pdfBytes: _omitBytes, ...lightResult } = result;
-        void _omitBytes;
-        setBuildResults(docId, lightResult);
-        if (result.status === 'success') {
-          setPdfRevisions(docId, (v) => (v ?? 0) + 1);
-        }
+        const { pdfBytes: _, ...light } = result;
+        void _;
+        setBuildResults(docId, light);
+        if (result.status === 'success') setPdfRevisions(docId, (v) => (v ?? 0) + 1);
         return result;
       } finally {
         setIsCompiling(false);
@@ -92,11 +72,7 @@ export function createNotesStore(driverFn: () => ClientStorageDriver = getDriver
     };
 
     const evictDoc = (docId: string) => {
-      const timer = timers.get(docId);
-      if (timer) {
-        clearTimeout(timer);
-        timers.delete(docId);
-      }
+      clearTimer(docId);
       dirtyDocs.delete(docId);
       setNotesByDoc(docId, undefined as unknown as string);
       setBuildResults(docId, undefined);
@@ -104,25 +80,13 @@ export function createNotesStore(driverFn: () => ClientStorageDriver = getDriver
 
     if (typeof document !== 'undefined') {
       document.addEventListener('visibilitychange', () => {
-        if (document.visibilityState === 'hidden' && dirtyDocs.size > 0) {
-          void flushAllPending();
-        }
+        if (document.visibilityState === 'hidden' && dirtyDocs.size > 0) void flushAllPending();
       });
     }
 
     return {
-      notesByDoc,
-      saveStatus,
-      lastSavedTime,
-      isCompiling,
-      buildResults,
-      pdfRevisions,
-      loadNote,
-      updateNote,
-      persistDocNow,
-      flushAllPending,
-      compileLatex,
-      evictDoc,
+      notesByDoc, saveStatus, lastSavedTime, isCompiling, buildResults, pdfRevisions,
+      loadNote, updateNote, persistDocNow, flushAllPending, compileLatex, evictDoc,
     };
   });
 }

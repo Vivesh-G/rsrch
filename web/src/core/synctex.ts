@@ -2,341 +2,157 @@ export const A4_PAGE_WIDTH = 595.28;
 export const A4_PAGE_HEIGHT = 841.89;
 const SP_PER_PT = 65781.76;
 
-export interface SyncTexFile {
-  id: number;
-  path: string;
-  name: string;
-}
-
+export interface SyncTexFile { id: number; path: string; name: string; }
 export interface SyncTexBlock {
-  type: string;
-  fileNumber: number;
-  file?: SyncTexFile;
-  line: number;
-  left: number;
-  bottom: number;
-  width: number;
-  height: number;
-  depth: number;
-  page: number;
+  type: string; fileNumber: number; file?: SyncTexFile; line: number;
+  left: number; bottom: number; width: number; height: number; depth: number; page: number;
 }
-
 export interface SyncTexData {
-  version: string;
-  unit: number;
-  magnification: number;
-  offset: { x: number; y: number };
-  files: Record<number, SyncTexFile>;
-  blocks: SyncTexBlock[];
+  version: string; unit: number; magnification: number;
+  offset: { x: number; y: number }; files: Record<number, SyncTexFile>; blocks: SyncTexBlock[];
 }
+export interface PageDimensions { width: number; height: number; }
 
-export interface PageDimensions {
-  width: number;
-  height: number;
-}
-
-function compareBlocksBySpecificity(a: SyncTexBlock, b: SyncTexBlock): number {
-  const isAHoriz = a.type === 'horizontal' || a.type === 'h' || a.type === 'g';
-  const isBHoriz = b.type === 'horizontal' || b.type === 'h' || b.type === 'g';
-  if (isAHoriz !== isBHoriz) return isAHoriz ? -1 : 1;
-
-  const areaA = (a.width || 8) * (a.height || 10);
-  const areaB = (b.width || 8) * (b.height || 10);
-  return areaA - areaB;
-}
+const isHoriz = (b: SyncTexBlock) => b.type === 'horizontal' || b.type === 'h' || b.type === 'g';
 
 function chooseBestBlock(candidates: SyncTexBlock[]): SyncTexBlock | null {
-  if (candidates.length === 0) return null;
-  return [...candidates].sort(compareBlocksBySpecificity)[0];
+  if (!candidates.length) return null;
+  return [...candidates].sort((a, b) => {
+    const ah = isHoriz(a), bh = isHoriz(b);
+    if (ah !== bh) return ah ? -1 : 1;
+    return (a.width || 8) * (a.height || 10) - (b.width || 8) * (b.height || 10);
+  })[0];
 }
 
-/**
- * Pure TypeScript SyncTeX parser with correct Unit/Magnification scaling,
- * deferred X/Y Offset scaling, and in-content `Input:` registration.
- */
+const INPUT_RE = /^Input:\s*(\d+)\s*:\s*(.*)/i;
+const BOX_OPEN_RE = /^([[(])(\d+),(\d+)(?:,\d+)?:(-?\d+),(-?\d+):(-?\d+),(-?\d+),(-?\d+)/;
+const ELEM_RE = /^([a-zA-Z$])(\d+),(\d+)(?:,\d+)?:(-?\d+),(-?\d+)(?::(-?\d+)(?:,(-?\d+),(-?\d+))?)?/;
+
 export function parseSyncTex(rawContent: string): SyncTexData {
   const result: SyncTexData = {
-    version: '',
-    unit: 1,
-    magnification: 1000,
-    offset: { x: 0, y: 0 },
-    files: {},
-    blocks: [],
+    version: '', unit: 1, magnification: 1000, offset: { x: 0, y: 0 }, files: {}, blocks: [],
   };
+  if (!rawContent?.trim()) return result;
 
-  if (!rawContent || !rawContent.trim()) return result;
-
-  const lines = rawContent.split(/\r?\n/);
-  let currentPageNum = 1;
-  let inContent = false;
-  let rawOffsetX = 0;
-  let rawOffsetY = 0;
-  let ptPerUnit = 1 / SP_PER_PT;
+  let page = 1, inContent = false, rawOx = 0, rawOy = 0, ptPerUnit = 1 / SP_PER_PT;
   const heightStack: number[] = [];
-
-  const recomputeScale = () => {
+  const rescale = () => {
     ptPerUnit = (result.unit * result.magnification) / (1000 * SP_PER_PT);
-    result.offset.x = rawOffsetX * ptPerUnit;
-    result.offset.y = rawOffsetY * ptPerUnit;
+    result.offset.x = rawOx * ptPerUnit;
+    result.offset.y = rawOy * ptPerUnit;
   };
+  const fileFor = (id: number): SyncTexFile =>
+    result.files[id] ?? { id, path: `file_${id}.tex`, name: `file_${id}.tex` };
 
-  const versionPat = /^SyncTeX Version:\s*(\S+)/i;
-  const unitPat = /^Unit:\s*([0-9.]+)/i;
-  const magPat = /^Magnification:\s*([0-9.]+)/i;
-  const xOffsetPat = /^X Offset:\s*(-?[0-9.]+)/i;
-  const yOffsetPat = /^Y Offset:\s*(-?[0-9.]+)/i;
-  const inputPat = /^Input:\s*([0-9]+)\s*:\s*(.*)/i;
-
-  const openSheetPat = /^\{([0-9]+)/;
-  const closeSheetPat = /^\}([0-9]+)/;
-  const boxOpenPat =
-    /^([[(])([0-9]+),([0-9]+)(?:,[0-9]+)?:(-?[0-9]+),(-?[0-9]+):(-?[0-9]+),(-?[0-9]+),(-?[0-9]+)/;
-  const boxClosePat = /^[)\]]/;
-  const elemPat =
-    /^([a-zA-Z$])([0-9]+),([0-9]+)(?:,[0-9]+)?:(-?[0-9]+),(-?[0-9]+)(?::(-?[0-9]+)(?:,(-?[0-9]+),(-?[0-9]+))?)?/;
-
-  const fileFor = (fileNum: number): SyncTexFile =>
-    result.files[fileNum] || {
-      id: fileNum,
-      path: `file_${fileNum}.tex`,
-      name: `file_${fileNum}.tex`,
-    };
-
-  for (let i = 0; i < lines.length; i++) {
-    const line = lines[i].trim();
+  for (const rawLine of rawContent.split(/\r?\n/)) {
+    const line = rawLine.trim();
     if (!line) continue;
 
-    // Input: records may appear in headers OR inside Content:
-    const inputMatch = line.match(inputPat);
-    if (inputMatch) {
-      const fileId = Number.parseInt(inputMatch[1], 10);
-      const filePath = inputMatch[2].trim() || `input_${fileId}.tex`;
-      const fileName = filePath.replace(/^.*[\\/]/, '') || filePath;
-      result.files[fileId] = { id: fileId, path: filePath, name: fileName };
+    const inp = line.match(INPUT_RE);
+    if (inp) {
+      const id = +inp[1], path = inp[2].trim() || `input_${id}.tex`;
+      result.files[id] = { id, path, name: path.replace(/^.*[\\/]/, '') || path };
       continue;
     }
 
     if (!inContent) {
-      if (line.startsWith('Content:')) {
-        inContent = true;
-        recomputeScale();
-        continue;
-      }
-      let m = line.match(versionPat);
-      if (m) {
-        result.version = m[1];
-        continue;
-      }
-      m = line.match(unitPat);
-      if (m) {
-        const u = Number.parseFloat(m[1]);
-        if (Number.isFinite(u) && u > 0) {
-          result.unit = u;
-          recomputeScale();
-        }
-        continue;
-      }
-      m = line.match(magPat);
-      if (m) {
-        const mag = Number.parseFloat(m[1]);
-        if (Number.isFinite(mag) && mag > 0) {
-          result.magnification = mag;
-          recomputeScale();
-        }
-        continue;
-      }
-      m = line.match(xOffsetPat);
-      if (m) {
-        const ox = Number.parseFloat(m[1]);
-        if (Number.isFinite(ox)) {
-          rawOffsetX = ox;
-          recomputeScale();
-        }
-        continue;
-      }
-      m = line.match(yOffsetPat);
-      if (m) {
-        const oy = Number.parseFloat(m[1]);
-        if (Number.isFinite(oy)) {
-          rawOffsetY = oy;
-          recomputeScale();
-        }
-        continue;
-      }
+      if (line.startsWith('Content:')) { inContent = true; rescale(); continue; }
+      const kv = line.match(/^(SyncTeX Version|Unit|Magnification|X Offset|Y Offset):\s*(\S+)/i);
+      if (!kv) continue;
+      const key = kv[1].toLowerCase(), val = Number.parseFloat(kv[2]);
+      if (key === 'synctex version') result.version = kv[2];
+      else if (key === 'unit' && val > 0) { result.unit = val; rescale(); }
+      else if (key === 'magnification' && val > 0) { result.magnification = val; rescale(); }
+      else if (key === 'x offset' && Number.isFinite(val)) { rawOx = val; rescale(); }
+      else if (key === 'y offset' && Number.isFinite(val)) { rawOy = val; rescale(); }
       continue;
     }
 
-    let m = line.match(openSheetPat);
-    if (m) {
-      currentPageNum = Number.parseInt(m[1], 10);
-      heightStack.length = 0;
-      continue;
-    }
+    if (line[0] === '{') { page = Number.parseInt(line.slice(1), 10) || page; heightStack.length = 0; continue; }
+    if (line[0] === '}') { heightStack.length = 0; continue; }
+    if (line[0] === ')' || line[0] === ']') { heightStack.pop(); continue; }
 
-    if (closeSheetPat.test(line)) {
-      heightStack.length = 0;
-      continue;
-    }
-
-    if (boxClosePat.test(line)) {
-      heightStack.pop();
-      continue;
-    }
-
-    m = line.match(boxOpenPat);
-    if (m) {
-      const boxType = m[1] === '[' ? 'vertical' : 'horizontal';
-      const fileNum = Number.parseInt(m[2], 10);
-      const lineNum = Number.parseInt(m[3], 10);
-      const left = Number.parseInt(m[4], 10) * ptPerUnit + result.offset.x;
-      const bottom = Number.parseInt(m[5], 10) * ptPerUnit + result.offset.y;
-      const width = Math.abs(Number.parseInt(m[6], 10) * ptPerUnit);
-      const height = Math.abs(Number.parseInt(m[7], 10) * ptPerUnit);
-      const depth = Math.abs(Number.parseInt(m[8], 10) * ptPerUnit);
-
+    const box = line.match(BOX_OPEN_RE);
+    if (box) {
+      const fileNum = +box[2], lineNum = +box[3];
+      const height = Math.abs(+box[7] * ptPerUnit);
       heightStack.push(height);
       if (lineNum > 0) {
         result.blocks.push({
-          type: boxType,
-          fileNumber: fileNum,
-          file: fileFor(fileNum),
-          line: lineNum,
-          left,
-          bottom,
-          width,
-          height,
-          depth,
-          page: currentPageNum,
+          type: box[1] === '[' ? 'vertical' : 'horizontal', fileNumber: fileNum, file: fileFor(fileNum),
+          line: lineNum, left: +box[4] * ptPerUnit + result.offset.x, bottom: +box[5] * ptPerUnit + result.offset.y,
+          width: Math.abs(+box[6] * ptPerUnit), height, depth: Math.abs(+box[8] * ptPerUnit), page,
         });
       }
       continue;
     }
 
-    m = line.match(elemPat);
-    if (m) {
-      const typeChar = m[1];
-      const fileNum = Number.parseInt(m[2], 10);
-      const lineNum = Number.parseInt(m[3], 10);
-      const left = Number.parseInt(m[4], 10) * ptPerUnit + result.offset.x;
-      const bottom = Number.parseInt(m[5], 10) * ptPerUnit + result.offset.y;
-      const width = m[6] !== undefined ? Math.abs(Number.parseInt(m[6], 10) * ptPerUnit) : 0;
-      const inheritedHeight = heightStack.length > 0 ? heightStack[heightStack.length - 1] : 12;
-      const height =
-        m[7] !== undefined ? Math.abs(Number.parseInt(m[7], 10) * ptPerUnit) : inheritedHeight;
-      const depth = m[8] !== undefined ? Math.abs(Number.parseInt(m[8], 10) * ptPerUnit) : 0;
-
-      if (lineNum > 0) {
-        result.blocks.push({
-          type: typeChar,
-          fileNumber: fileNum,
-          file: fileFor(fileNum),
-          line: lineNum,
-          left,
-          bottom,
-          width,
-          height,
-          depth,
-          page: currentPageNum,
-        });
-      }
+    const el = line.match(ELEM_RE);
+    if (el && +el[3] > 0) {
+      const fileNum = +el[2];
+      result.blocks.push({
+        type: el[1], fileNumber: fileNum, file: fileFor(fileNum), line: +el[3],
+        left: +el[4] * ptPerUnit + result.offset.x, bottom: +el[5] * ptPerUnit + result.offset.y,
+        width: el[6] !== undefined ? Math.abs(+el[6] * ptPerUnit) : 0,
+        height: el[7] !== undefined ? Math.abs(+el[7] * ptPerUnit) : (heightStack[heightStack.length - 1] ?? 12),
+        depth: el[8] !== undefined ? Math.abs(+el[8] * ptPerUnit) : 0, page,
+      });
     }
   }
-
   return result;
 }
 
 export function forwardSync(
-  data: SyncTexData,
-  line: number,
-  targetFileName?: string,
+  data: SyncTexData, line: number, targetFileName?: string,
 ): { page: number; x: number; y: number; width: number; height: number } | null {
-  if (!data || data.blocks.length === 0) return null;
-
+  if (!data?.blocks.length) return null;
   let candidates = data.blocks;
   if (targetFileName) {
-    const cleanTarget = targetFileName.replace(/^.*[\\/]/, '').toLowerCase();
-    const fileMatches = candidates.filter((b) => {
-      const fname = (b.file?.name || '').toLowerCase();
-      return fname === cleanTarget || fname.endsWith(cleanTarget);
+    const clean = targetFileName.replace(/^.*[\\/]/, '').toLowerCase();
+    const matched = candidates.filter((b) => {
+      const f = (b.file?.name || '').toLowerCase();
+      return f === clean || f.endsWith(clean);
     });
-    if (fileMatches.length > 0) candidates = fileMatches;
+    if (matched.length) candidates = matched;
   }
 
-  const exactMatches = candidates.filter((b) => b.line === line);
-  let best = chooseBestBlock(exactMatches);
-
+  let best = chooseBestBlock(candidates.filter((b) => b.line === line));
   if (!best) {
-    let minDiff = Number.POSITIVE_INFINITY;
-    const closest: SyncTexBlock[] = [];
+    let minDiff = Infinity;
+    let closest: SyncTexBlock[] = [];
     for (const b of candidates) {
       const diff = Math.abs(b.line - line);
-      if (diff <= 5) {
-        if (diff < minDiff) {
-          minDiff = diff;
-          closest.length = 0;
-          closest.push(b);
-        } else if (diff === minDiff) {
-          closest.push(b);
-        }
+      if (diff <= 5 && diff <= minDiff) {
+        if (diff < minDiff) { minDiff = diff; closest = [b]; }
+        else closest.push(b);
       }
     }
     best = chooseBestBlock(closest);
   }
-
   if (!best) return null;
-
-  const h = Math.max(best.height + best.depth, 10);
   return {
-    page: best.page,
-    x: best.left,
-    y: best.bottom - best.height,
-    width: Math.max(best.width, 40),
-    height: h,
+    page: best.page, x: best.left, y: best.bottom - best.height,
+    width: Math.max(best.width, 40), height: Math.max(best.height + best.depth, 10),
   };
 }
 
 export function inverseSync(
-  data: SyncTexData,
-  page: number,
-  clickXNorm: number,
-  clickYNorm: number,
+  data: SyncTexData, page: number, clickXNorm: number, clickYNorm: number,
   pageDims: PageDimensions = { width: A4_PAGE_WIDTH, height: A4_PAGE_HEIGHT },
 ): { file: string; line: number } | null {
-  if (!data || data.blocks.length === 0) return null;
-
-  const pageBlocks = data.blocks.filter((b) => b.page === page);
-  if (pageBlocks.length === 0) return null;
-
+  if (!data?.blocks.length) return null;
   const pdfX = clickXNorm * pageDims.width;
   const pdfY = clickYNorm * pageDims.height;
 
   let bestBlock: SyncTexBlock | null = null;
-  let bestScore = Number.POSITIVE_INFINITY;
-
-  for (const b of pageBlocks) {
-    const top = b.bottom - b.height;
-    const bottom = b.bottom + b.depth;
-    const right = b.left + Math.max(b.width, 10);
-
-    const dx = pdfX < b.left ? b.left - pdfX : pdfX > right ? pdfX - right : 0;
-    const dy = pdfY < top ? top - pdfY : pdfY > bottom ? pdfY - bottom : 0;
-
-    let dist = Math.hypot(dx, dy);
-    if (b.type === 'horizontal' || b.type === 'h' || b.type === 'g') {
-      dist *= 0.85;
-    }
-    const areaPenalty = Math.min(((b.width || 10) * (b.height || 10)) / 50000, 5);
-    const score = dist + areaPenalty;
-
-    if (score < bestScore) {
-      bestScore = score;
-      bestBlock = b;
-    }
+  let bestScore = Infinity;
+  for (const b of data.blocks) {
+    if (b.page !== page) continue;
+    const dx = pdfX < b.left ? b.left - pdfX : pdfX > b.left + Math.max(b.width, 10) ? pdfX - (b.left + Math.max(b.width, 10)) : 0;
+    const dy = pdfY < b.bottom - b.height ? b.bottom - b.height - pdfY : pdfY > b.bottom + b.depth ? pdfY - (b.bottom + b.depth) : 0;
+    const dist = Math.hypot(dx, dy) * (isHoriz(b) ? 0.85 : 1);
+    const score = dist + Math.min(((b.width || 10) * (b.height || 10)) / 50000, 5);
+    if (score < bestScore) { bestScore = score; bestBlock = b; }
   }
-
-  if (!bestBlock) return null;
-  return {
-    file: bestBlock.file?.name || `file_${bestBlock.fileNumber}.tex`,
-    line: bestBlock.line,
-  };
+  return bestBlock ? { file: bestBlock.file?.name || `file_${bestBlock.fileNumber}.tex`, line: bestBlock.line } : null;
 }

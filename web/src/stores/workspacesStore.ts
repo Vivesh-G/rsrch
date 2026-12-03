@@ -27,38 +27,26 @@ export function createWorkspacesStore(driverFn: () => ClientStorageDriver = getD
     const [searchHits, setSearchHits] = createSignal<SearchHit[]>([]);
     const [loading, setLoading] = createSignal(false);
 
-    const activeWorkspace = createMemo(
-      () => workspaces().find((w) => w.id === activeWorkspaceId()) ?? null,
-    );
-
-    const allDocuments = createMemo(() =>
-      workspaces().flatMap((w) => w.docs),
-    );
-
+    const activeWorkspace = createMemo(() => workspaces().find((w) => w.id === activeWorkspaceId()) ?? null);
+    const allDocuments = createMemo(() => workspaces().flatMap((w) => w.docs));
     const activeDoc = createMemo<DocumentRecord | null>(() => {
       const id = activeDocId();
-      if (!id) return null;
-      return allDocuments().find((d) => d.id === id) ?? null;
+      return id ? allDocuments().find((d) => d.id === id) ?? null : null;
     });
 
     const loadWorkspaces = async () => {
       setLoading(true);
       try {
         let list = await driverFn().listWorkspaces();
-        if (list.length === 0) {
-          const initial = await driverFn().createWorkspace('My Workspace');
-          list = [initial];
-        }
+        if (!list.length) list = [await driverFn().createWorkspace('My Workspace')];
         batch(() => {
           setWorkspaces(list);
           if (!activeWorkspaceId() || !list.some((w) => w.id === activeWorkspaceId())) {
             setActiveWorkspaceId(list[0]?.id ?? null);
           }
-          const currentDocId = activeDocId();
+          const curDoc = activeDocId();
           const allDocs = list.flatMap((w) => w.docs);
-          if (currentDocId && !allDocs.some((d) => d.id === currentDocId)) {
-            setActiveDocId(allDocs[0]?.id ?? null);
-          }
+          if (curDoc && !allDocs.some((d) => d.id === curDoc)) setActiveDocId(allDocs[0]?.id ?? null);
         });
       } finally {
         setLoading(false);
@@ -67,26 +55,20 @@ export function createWorkspacesStore(driverFn: () => ClientStorageDriver = getD
 
     const createWorkspace = async (name: string) => {
       const created = await driverFn().createWorkspace(name);
-      batch(() => {
-        setWorkspaces((prev) => [...prev, created]);
-        setActiveWorkspaceId(created.id);
-      });
+      batch(() => { setWorkspaces((prev) => [...prev, created]); setActiveWorkspaceId(created.id); });
       return created;
     };
 
-    const renameWorkspace = async (id: string, name: string) => {
-      const updated = await driverFn().updateWorkspace(id, { name });
-      if (!updated) return null;
-      setWorkspaces((prev) => prev.map((w) => (w.id === id ? updated : w)));
+    const updateWs = async (id: string, patch: { name?: string; expanded?: boolean }) => {
+      const updated = await driverFn().updateWorkspace(id, patch);
+      if (updated) setWorkspaces((prev) => prev.map((w) => (w.id === id ? updated : w)));
       return updated;
     };
 
+    const renameWorkspace = (id: string, name: string) => updateWs(id, { name });
     const toggleWorkspaceExpand = async (id: string) => {
       const target = workspaces().find((w) => w.id === id);
-      if (!target) return;
-      const updated = await driverFn().updateWorkspace(id, { expanded: !target.expanded });
-      if (!updated) return;
-      setWorkspaces((prev) => prev.map((w) => (w.id === id ? updated : w)));
+      if (target) await updateWs(id, { expanded: !target.expanded });
     };
 
     const deleteWorkspace = async (id: string) => {
@@ -95,60 +77,40 @@ export function createWorkspacesStore(driverFn: () => ClientStorageDriver = getD
       const nextList = workspaces().filter((w) => w.id !== id);
       batch(() => {
         setWorkspaces(nextList);
-        if (activeWorkspaceId() === id) {
-          setActiveWorkspaceId(nextList[0]?.id ?? null);
-        }
+        if (activeWorkspaceId() === id) setActiveWorkspaceId(nextList[0]?.id ?? null);
         if (activeDocId() && deletedSet.has(activeDocId()!)) {
-          const fallbackDoc = nextList.flatMap((w) => w.docs)[0]?.id ?? null;
-          setActiveDocId(fallbackDoc);
+          setActiveDocId(nextList.flatMap((w) => w.docs)[0]?.id ?? null);
         }
       });
       return deletedDocIds;
     };
 
+    const refreshAndSelect = async (wsId: string, docId: string) => {
+      const refreshed = await driverFn().listWorkspaces();
+      batch(() => { setWorkspaces(refreshed); setActiveWorkspaceId(wsId); setActiveDocId(docId); });
+    };
+
     const uploadPdfFiles = async (workspaceId: string, files: File[]) => {
       const created: DocumentRecord[] = [];
       for (const file of files) {
-        if (!file.name.toLowerCase().endsWith('.pdf')) continue;
-        const doc = await driverFn().uploadPdf(workspaceId, file);
-        created.push(doc);
+        if (file.name.toLowerCase().endsWith('.pdf')) created.push(await driverFn().uploadPdf(workspaceId, file));
       }
-      if (created.length > 0) {
-        const refreshed = await driverFn().listWorkspaces();
-        batch(() => {
-          setWorkspaces(refreshed);
-          setActiveWorkspaceId(workspaceId);
-          setActiveDocId(created[0].id);
-        });
-      }
+      if (created.length) await refreshAndSelect(workspaceId, created[0].id);
       return created;
     };
 
-    const createLatexDoc = async (
-      workspaceId: string,
-      name: string,
-      initialSource: string = DEFAULT_LATEX_TEMPLATE,
-    ) => {
+    const createLatexDoc = async (workspaceId: string, name: string, initialSource = DEFAULT_LATEX_TEMPLATE) => {
       const doc = await driverFn().createLatexDocument(workspaceId, name, initialSource);
-      const refreshed = await driverFn().listWorkspaces();
-      batch(() => {
-        setWorkspaces(refreshed);
-        setActiveWorkspaceId(workspaceId);
-        setActiveDocId(doc.id);
-      });
+      await refreshAndSelect(workspaceId, doc.id);
       return doc;
     };
 
     const deleteDocument = async (docId: string) => {
-      const ok = await driverFn().deleteDocument(docId);
-      if (!ok) return false;
+      if (!(await driverFn().deleteDocument(docId))) return false;
       const refreshed = await driverFn().listWorkspaces();
       batch(() => {
         setWorkspaces(refreshed);
-        if (activeDocId() === docId) {
-          const fallback = refreshed.flatMap((w) => w.docs)[0]?.id ?? null;
-          setActiveDocId(fallback);
-        }
+        if (activeDocId() === docId) setActiveDocId(refreshed.flatMap((w) => w.docs)[0]?.id ?? null);
       });
       return true;
     };
@@ -159,48 +121,23 @@ export function createWorkspacesStore(driverFn: () => ClientStorageDriver = getD
       const updated = await driverFn().db.updateDocument(docId, { tag: clean });
       if (!updated) return null;
       setWorkspaces((prev) =>
-        prev.map((w) => ({
-          ...w,
-          docs: w.docs.map((d) => (d.id === docId ? updated : d)),
-        })),
+        prev.map((w) => ({ ...w, docs: w.docs.map((d) => (d.id === docId ? updated : d)) })),
       );
       return updated;
     };
 
     const setSearchQuery = async (query: string) => {
       setSearchQuerySignal(query);
-      if (!query.trim()) {
-        setSearchHits([]);
-        return;
-      }
+      if (!query.trim()) { setSearchHits([]); return; }
       const hits = await driverFn().searchAll(query, { limit: 25 });
-      if (searchQuery() === query) {
-        setSearchHits(hits);
-      }
+      if (searchQuery() === query) setSearchHits(hits);
     };
 
     return {
-      workspaces,
-      activeWorkspaceId,
-      setActiveWorkspaceId,
-      activeDocId,
-      setActiveDocId,
-      activeWorkspace,
-      allDocuments,
-      activeDoc,
-      searchQuery,
-      setSearchQuery,
-      searchHits,
-      loading,
-      loadWorkspaces,
-      createWorkspace,
-      renameWorkspace,
-      toggleWorkspaceExpand,
-      deleteWorkspace,
-      uploadPdfFiles,
-      createLatexDoc,
-      deleteDocument,
-      updateDocumentTag,
+      workspaces, activeWorkspaceId, setActiveWorkspaceId, activeDocId, setActiveDocId,
+      activeWorkspace, allDocuments, activeDoc, searchQuery, setSearchQuery, searchHits, loading,
+      loadWorkspaces, createWorkspace, renameWorkspace, toggleWorkspaceExpand, deleteWorkspace,
+      uploadPdfFiles, createLatexDoc, deleteDocument, updateDocumentTag,
     };
   });
 }

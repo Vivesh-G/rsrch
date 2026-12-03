@@ -2,15 +2,9 @@ import { createSignal } from 'solid-js';
 import { ClientStorageDriver } from '../core/storageDriver';
 
 let singletonDriver: ClientStorageDriver | null = null;
-
 export const [driverReady, setDriverReady] = createSignal(false);
 
-export function getDriver(): ClientStorageDriver {
-  if (!singletonDriver) {
-    singletonDriver = new ClientStorageDriver();
-  }
-  return singletonDriver;
-}
+export const getDriver = (): ClientStorageDriver => (singletonDriver ??= new ClientStorageDriver());
 
 export function setDriverForTest(driver: ClientStorageDriver | null): void {
   singletonDriver = driver;

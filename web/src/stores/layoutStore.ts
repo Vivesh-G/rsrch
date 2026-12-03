@@ -1,149 +1,72 @@
 import { createMemo, createRoot, createSignal } from 'solid-js';
 
 export type PanelId = 'viewer' | 'notes' | 'chat' | 'assets' | 'bibtex';
-
 const ALL_PANELS: PanelId[] = ['viewer', 'notes', 'chat', 'assets', 'bibtex'];
-const STORAGE_KEYS = {
-  sidebarWidth: 'rsrch-web-sidebar-width',
-  sidebarOpen: 'rsrch-web-sidebar-open',
-  panelOrder: 'rsrch-web-panel-order',
-  openPanels: 'rsrch-web-open-panels',
-};
 
 export const MIN_SIDEBAR_WIDTH = 180;
 export const MAX_SIDEBAR_WIDTH = 420;
 export const DEFAULT_SIDEBAR_WIDTH = 240;
 
-function readJson<T>(key: string, fallback: T): T {
+const readJson = <T>(key: string, fallback: T): T => {
   try {
-    if (typeof localStorage === 'undefined') return fallback;
-    const raw = localStorage.getItem(key);
-    if (!raw) return fallback;
-    return JSON.parse(raw) as T;
+    const raw = typeof localStorage !== 'undefined' ? localStorage.getItem(key) : null;
+    return raw ? (JSON.parse(raw) as T) : fallback;
   } catch {
     return fallback;
   }
-}
+};
 
-function writeJson(key: string, value: unknown): void {
-  try {
-    if (typeof localStorage !== 'undefined') {
-      localStorage.setItem(key, JSON.stringify(value));
-    }
-  } catch {
-    // Ignore storage write errors
-  }
+const writeJson = (key: string, val: unknown) => {
+  try { if (typeof localStorage !== 'undefined') localStorage.setItem(key, JSON.stringify(val)); } catch {}
+};
+
+function persistedSignal<T>(key: string, fallback: T) {
+  const [get, set] = createSignal<T>(readJson(key, fallback));
+  return [get, (v: T) => { set(() => v); writeJson(key, v); }] as const;
 }
 
 export function createLayoutStore() {
   return createRoot(() => {
-    const [sidebarWidth, setSidebarWidthSignal] = createSignal<number>(
-      readJson<number>(STORAGE_KEYS.sidebarWidth, DEFAULT_SIDEBAR_WIDTH),
-    );
-    const [sidebarOpen, setSidebarOpenSignal] = createSignal<boolean>(
-      readJson<boolean>(STORAGE_KEYS.sidebarOpen, true),
-    );
-    const [rightSidebarCollapsed, setRightSidebarCollapsedSignal] = createSignal<boolean>(
-      readJson<boolean>('rsrch-web-right-sidebar-collapsed', false),
-    );
-    const [panelOrder, setPanelOrderSignal] = createSignal<PanelId[]>(
-      readJson<PanelId[]>(STORAGE_KEYS.panelOrder, ALL_PANELS),
-    );
-    const [openPanels, setOpenPanelsSignal] = createSignal<PanelId[]>(
-      readJson<PanelId[]>(STORAGE_KEYS.openPanels, ['viewer', 'notes']),
-    );
+    const [sidebarWidth, setSidebarWidthRaw] = persistedSignal('rsrch-web-sidebar-width', DEFAULT_SIDEBAR_WIDTH);
+    const [sidebarOpen, setSidebarOpen] = persistedSignal('rsrch-web-sidebar-open', true);
+    const [rightSidebarCollapsed, setRightSidebarCollapsed] = persistedSignal('rsrch-web-right-sidebar-collapsed', false);
+    const [panelOrder, setPanelOrder] = persistedSignal<PanelId[]>('rsrch-web-panel-order', ALL_PANELS);
+    const [openPanels, setOpenPanels] = persistedSignal<PanelId[]>('rsrch-web-open-panels', ['viewer', 'notes']);
 
     const visiblePanels = createMemo(() => {
-      const openSet = new Set(openPanels());
-      return panelOrder().filter((p) => openSet.has(p));
+      const open = new Set(openPanels());
+      return panelOrder().filter((p) => open.has(p));
     });
-
     const closedPanels = createMemo(() => {
-      const openSet = new Set(openPanels());
-      return panelOrder().filter((p) => !openSet.has(p));
+      const open = new Set(openPanels());
+      return panelOrder().filter((p) => !open.has(p));
     });
-
     const isPanelOpen = (id: PanelId) => openPanels().includes(id);
 
-    const setSidebarWidth = (width: number) => {
-      const clamped = Math.max(MIN_SIDEBAR_WIDTH, Math.min(MAX_SIDEBAR_WIDTH, Math.round(width)));
-      setSidebarWidthSignal(clamped);
-      writeJson(STORAGE_KEYS.sidebarWidth, clamped);
-    };
-
-    const setSidebarOpen = (open: boolean) => {
-      setSidebarOpenSignal(open);
-      writeJson(STORAGE_KEYS.sidebarOpen, open);
-    };
-
+    const setSidebarWidth = (w: number) =>
+      setSidebarWidthRaw(Math.max(MIN_SIDEBAR_WIDTH, Math.min(MAX_SIDEBAR_WIDTH, Math.round(w))));
     const toggleSidebar = () => setSidebarOpen(!sidebarOpen());
+    const toggleRightSidebar = () => setRightSidebarCollapsed(!rightSidebarCollapsed());
+    const openPanel = (id: PanelId) => { if (!isPanelOpen(id)) setOpenPanels([...openPanels(), id]); };
+    const closePanel = (id: PanelId) => { if (isPanelOpen(id)) setOpenPanels(openPanels().filter((p) => p !== id)); };
+    const togglePanel = (id: PanelId) => (isPanelOpen(id) ? closePanel(id) : openPanel(id));
 
-    const toggleRightSidebar = () => {
-      const next = !rightSidebarCollapsed();
-      setRightSidebarCollapsedSignal(next);
-      writeJson('rsrch-web-right-sidebar-collapsed', next);
-    };
-
-    const openPanel = (id: PanelId) => {
-      if (isPanelOpen(id)) return;
-      const next = [...openPanels(), id];
-      setOpenPanelsSignal(next);
-      writeJson(STORAGE_KEYS.openPanels, next);
-    };
-
-    const closePanel = (id: PanelId) => {
-      if (!isPanelOpen(id)) return;
-      const next = openPanels().filter((p) => p !== id);
-      setOpenPanelsSignal(next);
-      writeJson(STORAGE_KEYS.openPanels, next);
-    };
-
-    const togglePanel = (id: PanelId) => {
-      if (isPanelOpen(id)) {
-        closePanel(id);
-      } else {
-        openPanel(id);
-      }
-    };
-
-    /**
-     * Move a panel left/right relative to currently visible panels so closed
-     * panels never absorb arrow-key moves.
-     */
-    const movePanel = (id: PanelId, direction: -1 | 1) => {
-      const visible = visiblePanels();
-      const visIdx = visible.indexOf(id);
-      const targetVisIdx = visIdx + direction;
-      if (visIdx === -1 || targetVisIdx < 0 || targetVisIdx >= visible.length) return;
-
-      const swapWith = visible[targetVisIdx];
+    const movePanel = (id: PanelId, dir: -1 | 1) => {
+      const vis = visiblePanels();
+      const idx = vis.indexOf(id);
+      const target = idx + dir;
+      if (idx === -1 || target < 0 || target >= vis.length) return;
       const order = [...panelOrder()];
-      const a = order.indexOf(id);
-      const b = order.indexOf(swapWith);
+      const a = order.indexOf(id), b = order.indexOf(vis[target]);
       if (a === -1 || b === -1) return;
-
       [order[a], order[b]] = [order[b], order[a]];
-      setPanelOrderSignal(order);
-      writeJson(STORAGE_KEYS.panelOrder, order);
+      setPanelOrder(order);
     };
 
     return {
-      sidebarWidth,
-      sidebarOpen,
-      rightSidebarCollapsed,
-      panelOrder,
-      openPanels,
-      visiblePanels,
-      closedPanels,
-      isPanelOpen,
-      setSidebarWidth,
-      setSidebarOpen,
-      toggleSidebar,
-      toggleRightSidebar,
-      openPanel,
-      closePanel,
-      togglePanel,
-      movePanel,
+      sidebarWidth, sidebarOpen, rightSidebarCollapsed, panelOrder, openPanels,
+      visiblePanels, closedPanels, isPanelOpen, setSidebarWidth, setSidebarOpen,
+      toggleSidebar, toggleRightSidebar, openPanel, closePanel, togglePanel, movePanel,
     };
   });
 }

@@ -18,21 +18,22 @@ export function createChatStore(driverFn: () => ClientStorageDriver = getDriver)
     let activeAbort: AbortController | null = null;
     let switchToken = 0;
 
-    const loadChats = async () => {
-      const list = await driverFn().listChats();
-      setChats(list);
+    const abortStream = () => {
+      activeAbort?.abort();
+      activeAbort = null;
+      setIsStreaming(false);
+      setStreamingText('');
     };
 
+    const loadChats = async () => setChats(await driverFn().listChats());
+
     const selectChat = async (chatId: string) => {
-      switchToken += 1;
-      const token = switchToken;
+      const token = ++switchToken;
       abortStream();
       setActiveChatId(chatId);
       setError(null);
       const msgs = await driverFn().getChatMessages(chatId);
-      if (token === switchToken) {
-        setMessages(msgs);
-      }
+      if (token === switchToken) setMessages(msgs);
     };
 
     const createChat = async (originDocId?: string | null) => {
@@ -49,49 +50,23 @@ export function createChatStore(driverFn: () => ClientStorageDriver = getDriver)
     };
 
     const deleteChat = async (chatId: string) => {
-      const ok = await driverFn().deleteChat(chatId);
-      if (!ok) return false;
-      const next = chats().filter((c) => c.id !== chatId);
+      if (!(await driverFn().deleteChat(chatId))) return false;
       batch(() => {
-        setChats(next);
-        if (activeChatId() === chatId) {
-          setActiveChatId(null);
-          setMessages([]);
-        }
+        setChats((prev) => prev.filter((c) => c.id !== chatId));
+        if (activeChatId() === chatId) { setActiveChatId(null); setMessages([]); }
       });
       return true;
     };
 
-    const attachDoc = (docId: string) => {
-      setAttachedDocIds((prev) => {
-        if (prev.includes(docId) || prev.length >= MAX_ATTACHED_DOCS) return prev;
-        return [...prev, docId];
-      });
-    };
-
-    const detachDoc = (docId: string) => {
+    const attachDoc = (docId: string) =>
+      setAttachedDocIds((prev) => (prev.includes(docId) || prev.length >= MAX_ATTACHED_DOCS ? prev : [...prev, docId]));
+    const detachDoc = (docId: string) =>
       setAttachedDocIds((prev) => prev.filter((id) => id !== docId));
-    };
-
-    const abortStream = () => {
-      if (activeAbort) {
-        activeAbort.abort();
-        activeAbort = null;
-      }
-      setIsStreaming(false);
-      setStreamingText('');
-    };
 
     const sendMessage = async (text: string, fallbackDocId?: string | null) => {
       const trimmed = text.trim();
       if (!trimmed || isStreaming()) return null;
-
-      let chatId = activeChatId();
-      if (!chatId) {
-        const created = await createChat(fallbackDocId ?? null);
-        chatId = created.id;
-      }
-
+      const chatId = activeChatId() ?? (await createChat(fallbackDocId ?? null)).id;
       const token = switchToken;
       const ctrl = new AbortController();
       activeAbort = ctrl;
@@ -99,43 +74,22 @@ export function createChatStore(driverFn: () => ClientStorageDriver = getDriver)
       setError(null);
       setIsStreaming(true);
       setStreamingText('');
+      setMessages((prev) => [
+        ...prev,
+        { id: `temp_${Date.now()}`, chatId, role: 'user', content: trimmed, citedPages: [], createdAt: new Date().toISOString() },
+      ]);
 
-      const contextDocIds =
-        attachedDocIds().length > 0
-          ? attachedDocIds()
-          : fallbackDocId
-            ? [fallbackDocId]
-            : [];
-
-      // Optimistic user bubble
-      const tempUserMsg: ChatMessage = {
-        id: `temp_${Date.now()}`,
-        chatId,
-        role: 'user',
-        content: trimmed,
-        citedPages: [],
-        createdAt: new Date().toISOString(),
-      };
-      setMessages((prev) => [...prev, tempUserMsg]);
-
+      const contextDocIds = attachedDocIds().length ? attachedDocIds() : fallbackDocId ? [fallbackDocId] : [];
       try {
         const reply = await driverFn().sendChatMessage({
-          chatId,
-          message: trimmed,
-          contextDocIds,
+          chatId, message: trimmed, contextDocIds,
           callbacks: {
             signal: ctrl.signal,
-            onToken: (_delta, accumulated) => {
-              if (token === switchToken) {
-                setStreamingText(accumulated);
-              }
-            },
+            onToken: (_d, acc) => { if (token === switchToken) setStreamingText(acc); },
           },
         });
-
         if (token === switchToken) {
-          const synced = await driverFn().getChatMessages(chatId);
-          setMessages(synced);
+          setMessages(await driverFn().getChatMessages(chatId));
           await loadChats();
         }
         return reply;
@@ -145,32 +99,14 @@ export function createChatStore(driverFn: () => ClientStorageDriver = getDriver)
         }
         return null;
       } finally {
-        if (activeAbort === ctrl) {
-          activeAbort = null;
-        }
-        if (token === switchToken) {
-          setIsStreaming(false);
-          setStreamingText('');
-        }
+        if (activeAbort === ctrl) activeAbort = null;
+        if (token === switchToken) { setIsStreaming(false); setStreamingText(''); }
       }
     };
 
     return {
-      chats,
-      activeChatId,
-      messages,
-      streamingText,
-      isStreaming,
-      error,
-      attachedDocIds,
-      loadChats,
-      selectChat,
-      createChat,
-      deleteChat,
-      attachDoc,
-      detachDoc,
-      abortStream,
-      sendMessage,
+      chats, activeChatId, messages, streamingText, isStreaming, error, attachedDocIds,
+      loadChats, selectChat, createChat, deleteChat, attachDoc, detachDoc, abortStream, sendMessage,
     };
   });
 }

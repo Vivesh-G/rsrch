@@ -1,23 +1,10 @@
 import { For, Show, type JSX } from 'solid-js';
 import { layoutStore, type PanelId } from '../stores';
 import {
-  IconChat,
-  IconChevronLeft,
-  IconChevronRight,
-  IconDoc,
-  IconFolder,
-  IconPencil,
-  IconRef,
+  IconChat, IconChevronLeft, IconChevronRight, IconDoc, IconFolder, IconPencil, IconRef,
 } from './Icons';
 
-interface NavEntry {
-  id: PanelId;
-  label: string;
-  buttonId: string;
-  icon: () => JSX.Element;
-}
-
-const NAV_ITEMS: NavEntry[] = [
+const NAV_ITEMS: Array<{ id: PanelId; label: string; buttonId: string; icon: () => JSX.Element }> = [
   { id: 'viewer', label: 'PDF Viewer', buttonId: 'rightNavViewer', icon: () => <IconDoc size={15} /> },
   { id: 'chat', label: 'AI Chat', buttonId: 'rightNavChat', icon: () => <IconChat size={15} /> },
   { id: 'notes', label: 'Notes', buttonId: 'rightNavNotes', icon: () => <IconPencil size={15} /> },
@@ -27,13 +14,8 @@ const NAV_ITEMS: NavEntry[] = [
 
 export function RightSidebar() {
   const collapsed = () => layoutStore.rightSidebarCollapsed();
-
   return (
-    <aside
-      class={`right-sidebar ${collapsed() ? 'collapsed' : ''}`}
-      id="rightSidebar"
-      aria-label="Panel Navigation Sidebar"
-    >
+    <aside class={`right-sidebar ${collapsed() ? 'collapsed' : ''}`} id="rightSidebar" aria-label="Panel Navigation Sidebar">
       <div class="right-sidebar-head">
         <button
           class="icon-btn small right-sidebar-toggle"
@@ -49,7 +31,6 @@ export function RightSidebar() {
           </Show>
         </button>
       </div>
-
       <div class="right-sidebar-nav">
         <For each={NAV_ITEMS}>
           {(item) => {
@@ -64,9 +45,7 @@ export function RightSidebar() {
                 onClick={() => layoutStore.togglePanel(item.id)}
                 type="button"
               >
-                <Show when={isOpen()}>
-                  <span class="right-sidebar-active-bar" />
-                </Show>
+                <Show when={isOpen()}><span class="right-sidebar-active-bar" /></Show>
                 {item.icon()}
                 <span class="right-sidebar-tooltip" aria-hidden="true">
                   {item.label}

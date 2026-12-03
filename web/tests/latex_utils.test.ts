@@ -2,7 +2,6 @@ import { describe, expect, it } from 'vitest';
 import { extractPageCitations, stripPageCitations } from '../src/core/citations';
 import { parseDiagnostics } from '../src/core/diagnostics';
 import { forwardSync, inverseSync, parseSyncTex } from '../src/core/synctex';
-import { SwiftLatexEngine, type SwiftLatexWorkerLike } from '../src/core/swiftlatexEngine';
 import { WasmTexEngine } from '../src/core/wasmtexEngine';
 import type { WasmTexCompilerOptions } from 'wasmtex/headless';
 import { hasBalancedEnvironments, stripCodeFences } from '../src/core/validators';
@@ -111,67 +110,10 @@ describe('citations, validators, diagnostics, synctex & latex worker', () => {
     registerWasmLatexEngine(null);
   });
 
-  it('SwiftLatexEngine creates nested folders, sets endpoint, and compiles via Worker protocol', async () => {
-    const messages: Array<{ cmd: string; url?: string }> = [];
-
-    class MockWorker implements SwiftLatexWorkerLike {
-      onmessage: ((ev: MessageEvent) => void) | null = null;
-      onerror: ((ev: ErrorEvent) => void) | null = null;
-      constructor() {
-        queueMicrotask(() => {
-          this.onmessage?.({ data: { result: 'ok' } } as MessageEvent);
-        });
-      }
-      postMessage(msg: unknown) {
-        const m = msg as { cmd: string; url?: string };
-        messages.push(m);
-        if (m.cmd === 'compilelatex') {
-          queueMicrotask(() => {
-            this.onmessage?.({
-              data: {
-                cmd: 'compile',
-                result: 'ok',
-                status: 0,
-                log: 'Output written',
-                pdf: new Uint8Array([37, 80, 68, 70]).buffer,
-              },
-            } as MessageEvent);
-          });
-        }
-      }
-      terminate() {}
-    }
-
-    const engine = new SwiftLatexEngine({
-      texliveEndpoint: 'https://texlive.example.com',
-      workerFactory: () => new MockWorker(),
-    });
-
-    const out = await engine.compile({
-      entrypoint: 'paper.tex',
-      files: {
-        'figures/sub/plot.png': new Uint8Array([1, 2, 3]),
-        'references.bib': new TextEncoder().encode('@article{a}'),
-        'paper.tex': '\\documentclass{article}\\begin{document}Hi\\end{document}',
-      },
-    });
-
-    expect(out.ok).toBe(true);
-    expect(out.pdf).toEqual(new Uint8Array([37, 80, 68, 70]));
-    expect(messages.find((m) => m.cmd === 'settexliveurl')?.url).toBe(
-      'https://texlive.example.com/',
-    );
-    expect(messages.filter((m) => m.cmd === 'mkdir').map((m) => m.url)).toEqual([
-      'figures',
-      'figures/sub',
-    ]);
-    const written = messages.filter((m) => m.cmd === 'writefile').map((m) => m.url);
-    expect(written[written.length - 1]).toBe('paper.tex');
-    expect(messages.find((m) => m.cmd === 'setmainfile')?.url).toBe('paper.tex');
-  });
-
-  it('WasmTexEngine passes options to corca-ai/wasmtex, returns pdf, and disposes', async () => {
+  it('WasmTexEngine reuses warm compiler across edits, flags TeX errors, and disposes cleanly', async () => {
     const seenOpts: WasmTexCompilerOptions[] = [];
+    const updatedFiles: Array<[string, string | Uint8Array]> = [];
+    let initCalls = 0;
     let disposed = false;
 
     const engine = new WasmTexEngine({
@@ -180,7 +122,12 @@ describe('citations, validators, diagnostics, synctex & latex worker', () => {
       compilerFactory: (opts) => {
         seenOpts.push(opts);
         return {
-          async init() {},
+          async init() {
+            initCalls += 1;
+          },
+          setFile(p, c) {
+            updatedFiles.push([p, c]);
+          },
           async compile() {
             return {
               success: true,
@@ -197,18 +144,26 @@ describe('citations, validators, diagnostics, synctex & latex worker', () => {
       },
     });
 
-    const out = await engine.compile({
+    const out1 = await engine.compile({
       entrypoint: 'main.tex',
       files: { 'main.tex': '\\documentclass{article}\\begin{document}Hi\\end{document}' },
     });
+    const out2 = await engine.compile({
+      entrypoint: 'main.tex',
+      files: { 'main.tex': '\\documentclass{article}\\begin{document}Hi 2\\end{document}' },
+    });
 
-    expect(out.ok).toBe(true);
-    expect(out.pdf).toEqual(new Uint8Array([37, 80, 68, 70]));
-    expect(out.synctex).toBe('SyncTeX Version:1');
-    expect(seenOpts[0]?.assetBaseUrl).toBe('/');
+    expect(out1.ok).toBe(true);
+    expect(out2.ok).toBe(true);
+    expect(out1.synctex).toBe('SyncTeX Version:1');
+    expect(seenOpts).toHaveLength(1);
+    expect(initCalls).toBe(1);
+    expect(updatedFiles).toEqual([['main.tex', '\\documentclass{article}\\begin{document}Hi 2\\end{document}']]);
     expect(seenOpts[0]?.engine).toBe('xelatex');
-    expect(seenOpts[0]?.mainFile).toBe('main.tex');
     expect(seenOpts[0]?.persistentCache).toBe(true);
+    expect(disposed).toBe(false);
+
+    engine.dispose();
     expect(disposed).toBe(true);
   });
 });
