@@ -4,6 +4,7 @@ import { BibtexPanel } from './components/BibtexPanel';
 import { ChatPanel } from './components/ChatPanel';
 import { IconBook, IconChat, IconClose, IconDoc, IconPencil } from './components/Icons';
 import { Modal } from './components/Modal';
+import { MobileDesktopGate } from './components/MobileDesktopGate';
 import { NotesPanel } from './components/NotesPanel';
 import { PdfViewer } from './components/PdfViewer';
 import { RightSidebar } from './components/RightSidebar';
@@ -269,6 +270,8 @@ export default function App() {
           </div>
         </div>
       </Modal>
+
+      <MobileDesktopGate />
     </div>
   );
 }
